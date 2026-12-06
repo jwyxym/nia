@@ -1,0 +1,84 @@
+name: Windows ARM64 compiler package
+
+on:
+  push:
+    branches: [test]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  native-package:
+    runs-on: windows-11-arm
+    timeout-minutes: 180
+    env:
+      LLVM_SOURCE_ROOT: ${{ github.workspace }}/target/llvm-source
+      LLVM_BUILD_ROOT: ${{ github.workspace }}/target/llvm-static/build
+      LLVM_INSTALL_ROOT: ${{ github.workspace }}/target/llvm-static/install
+      LLVM_SYS_231_PREFIX: ${{ github.workspace }}/target/llvm-static/install
+      LLVM_ENABLE_PROJECTS: lld
+      LLVM_BUILD_JOBS: '4'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure native ARM64 MSVC and Rust
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ([Runtime.InteropServices.RuntimeInformation]::OSArchitecture -ne 'Arm64') { throw 'Native ARM64 OS required' }
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+          rustup target add aarch64-pc-windows-msvc
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+          $vs = & $vswhere -latest -products '*' -property installationPath
+          $devcmd = Join-Path $vs 'Common7/Tools/VsDevCmd.bat'
+          $variables = & cmd.exe /d /s /c "`"$devcmd`" -no_logo -arch=arm64 -host_arch=arm64 >nul && set"
+          if ($LASTEXITCODE -ne 0) { throw 'ARM64 MSVC setup failed' }
+          foreach ($line in $variables) {
+            if ($line -match '^([^=]+)=(.*)$') { Set-Item "Env:$($matches[1])" $matches[2] }
+          }
+          @("PATH=$env:PATH", "LIB=$env:LIB", "INCLUDE=$env:INCLUDE") >> $env:GITHUB_ENV
+          rustc --version --verbose
+      - uses: actions/cache@v4
+        id: llvm
+        with:
+          path: target/llvm-static/install
+          key: nia-native-llvm-23.1.2-lld-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/llvm/build-static.ps1') }}
+      - name: Build pinned native ARM64 LLVM and LLD
+        if: steps.llvm.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: ./tools/llvm/build-static.ps1
+      - name: Check and build native ARM64 compiler and language server
+        shell: pwsh
+        run: |
+          $env:PATH = "$env:LLVM_SYS_231_PREFIX/bin;$env:PATH"
+          cargo check --locked -p nia-cli -p nia-lsp --target aarch64-pc-windows-msvc --no-default-features --features nia-cli/llvm-static,nia-lsp/llvm-static
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo build --locked --release -p nia-cli -p nia-lsp --target aarch64-pc-windows-msvc --no-default-features --features nia-cli/llvm-static,nia-lsp/llvm-static
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Package and test installed compiler outside checkout
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          ./tools/release/package.ps1 -Platform windows-aarch64
+          $archives = @(Get-ChildItem target/release-package -Filter '*windows-aarch64.zip')
+          if ($archives.Count -ne 1) { throw 'Expected exactly one ARM64 package' }
+          $installed = Join-Path $env:RUNNER_TEMP 'nia-installed-arm64'
+          Expand-Archive $archives[0].FullName $installed
+          $compiler = (Get-ChildItem $installed -Recurse -Filter nia.exe).FullName
+          $server = (Get-ChildItem $installed -Recurse -Filter nia-lsp.exe).FullName
+          & $compiler --version
+          if ($LASTEXITCODE -ne 0) { throw 'Packaged compiler failed' }
+          & $server --version
+          if ($LASTEXITCODE -ne 0) { throw 'Packaged LSP failed' }
+          & ./nia-windows-arm64/test.ps1 -Target aarch64-pc-windows-msvc -Nia $compiler
+          if ($LASTEXITCODE -ne 0) { throw 'Packaged native compiler smoke failed' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nia-windows-aarch64-native-package
+          path: |
+            target/release-package/*.zip
+            target/release-package/SHA256SUMS-*
+            nia-windows-arm64/out/aarch64-pc-windows-msvc/
+          if-no-files-found: warn

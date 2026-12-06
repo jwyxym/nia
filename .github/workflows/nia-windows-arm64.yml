@@ -59,9 +59,11 @@ jobs:
             "$compiler" --version > "$out/compiler-version.log" 2>&1
             "$compiler" emit --obj nia-windows-arm64/math.nia --resource-root lib --target "$target" --out-dir "$out/objects" > "$out/nia-objects.log" 2>&1
             objects_exit=$?
+            "$compiler" emit --obj nia-windows-arm64/math.nia --builtin-runtime host --resource-root lib --target "$target" --out-dir "$out/host-objects" > "$out/nia-host-objects.log" 2>&1
+            host_objects_exit=$?
             "$compiler" emit --exe nia-windows-arm64/main.nia --resource-root lib --target "$target" -o "$out/pure-nia.exe" > "$out/nia-executable.log" 2>&1
             executable_exit=$?
-            printf '{"commit":"%s","target":"%s","objects_exit":%s,"executable_exit":%s}\n' "$GITHUB_SHA" "$target" "$objects_exit" "$executable_exit" > "$out/compile-results.json"
+            printf '{"commit":"%s","target":"%s","objects_exit":%s,"host_objects_exit":%s,"executable_exit":%s}\n' "$GITHUB_SHA" "$target" "$objects_exit" "$host_objects_exit" "$executable_exit" > "$out/compile-results.json"
             cat "$out/compile-results.json" "$out/nia-objects.log" "$out/nia-executable.log"
           done
       - uses: actions/upload-artifact@v4

@@ -97,12 +97,15 @@ try {
 		}
 		$objectsOk = $manifest.objects_exit -eq 0
 		$pureOk = $manifest.executable_exit -eq 0
+		$hostObjectsOk = $manifest.host_objects_exit -eq 0
+		Add-Result 'nia-host-objects' $(if ($hostObjectsOk) { 'passed' } else { 'failed' }) "Host memory mode compiler exit code $($manifest.host_objects_exit)"
 		Add-Result 'nia-objects' $(if ($objectsOk) { 'passed' } else { 'failed' }) "Source-built compiler exit code $($manifest.objects_exit); see nia-objects.log"
 		Add-Result 'nia-executable' $(if ($pureOk) { 'passed' } else { 'failed' }) "Source-built compiler exit code $($manifest.executable_exit); see nia-executable.log"
 	} else {
 		$null = Invoke-Recorded 'compiler-version' $Nia @('--version')
 		$null = Invoke-Recorded 'compiler-help' $Nia @('help', 'emit', '--obj')
 		$objectsOk = Invoke-Recorded 'nia-objects' $Nia @('emit', '--obj', (Join-Path $root 'math.nia'), '--target', $Target, '--out-dir', $objectsDir)
+		$hostObjectsOk = Invoke-Recorded 'nia-host-objects' $Nia @('emit', '--obj', (Join-Path $root 'math.nia'), '--builtin-runtime', 'host', '--target', $Target, '--out-dir', (Join-Path $out 'host-objects'))
 		$pureOk = Invoke-Recorded 'nia-executable' $Nia @('emit', '--exe', (Join-Path $root 'main.nia'), '--target', $Target, '-o', $pureExe)
 	}
 	if ($pureOk -and (Test-Path $pureExe)) {
@@ -133,8 +136,13 @@ try {
 			$archiveOk = Invoke-Recorded 'static-library' 'lib.exe' (@('/nologo', "/MACHINE:$architecture", "/OUT:$library") + @($objects.FullName))
 			if ($archiveOk) {
 				$null = Invoke-Recorded 'library-headers' 'dumpbin.exe' @('/headers', $library)
+				$hostObjects = @(Get-ChildItem (Join-Path $out 'host-objects') -Recurse -File | Where-Object { $_.Extension -in '.obj', '.o' })
+				if (-not $hostObjectsOk -or $hostObjects.Count -eq 0) { throw 'Host-mode objects missing' }
+				$hostLibrary = Join-Path $out 'nia-math-host.lib'
+				$hostArchiveOk = Invoke-Recorded 'host-static-library' 'lib.exe' (@('/nologo', "/MACHINE:$architecture", "/OUT:$hostLibrary") + @($hostObjects.FullName))
+				if (-not $hostArchiveOk) { throw 'Host-mode archive failed' }
 				$mixedExe = Join-Path $out 'c-with-nia.exe'
-				$linkOk = Invoke-Recorded 'c-link' 'cl.exe' @('/nologo', '/W4', (Join-Path $root 'main.c'), $library, "/Fo$(Join-Path $out 'main.obj')", "/Fe$mixedExe", '/link', "/MACHINE:$architecture")
+				$linkOk = Invoke-Recorded 'c-link' 'cl.exe' @('/nologo', '/W4', (Join-Path $root 'main.c'), $hostLibrary, "/Fo$(Join-Path $out 'main.obj')", "/Fe$mixedExe", '/link', "/MACHINE:$architecture")
 				if ($linkOk -and (Test-Path $mixedExe)) {
 					if (Test-Pe 'c-nia-architecture' $mixedExe) { Invoke-Binary 'c-nia-run' $mixedExe 'C_NIA_OK' }
 					else { Add-Result 'c-nia-run' 'blocked' 'Wrong or invalid PE architecture' }
