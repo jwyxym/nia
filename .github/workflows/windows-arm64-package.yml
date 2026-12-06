@@ -3,6 +3,15 @@ name: Windows ARM64 compiler package
 on:
   push:
     branches: [test]
+    paths:
+      - '.github/workflows/windows-arm64-package.yml'
+      - '.cargo/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'crates/**'
+      - 'lib/**'
+      - 'tools/llvm/**'
+      - 'tools/release/**'
   workflow_dispatch:
 
 permissions:

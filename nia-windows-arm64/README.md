@@ -10,8 +10,12 @@ Each target independently attempts:
 1. Nia C ABI exports -> all native objects -> MSVC static `.lib` -> C `.exe` -> execution.
 2. Nia freestanding `.exe` -> execution.
 
-C linking has a default CRT case and a CRT-free Win32-entry case. Default CRT
-symbol collisions remain visible rather than using forced multiple definitions.
+C linking has a default CRT case using `--builtin-runtime host` and a CRT-free
+Win32-entry case using self-contained objects. The CRT case verifies integer
+calls plus 8192-byte copy, overlapping move, and fill operations. No forced
+multiple definitions are used. A separate native package workflow builds LLVM,
+Nia and nia-lsp for ARM64, produces a checksummed ZIP and invokes its installed
+compiler against the same native smoke cases.
 PE machine checks distinguish native ARM64 (`0xAA64`) from x64 (`0x8664`)
 emulation. Runtime checks require exit code zero and an explicit success marker.
 Every executable has a 30-second runtime timeout. Compilation failures block
