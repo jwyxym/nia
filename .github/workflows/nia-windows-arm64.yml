@@ -1,0 +1,97 @@
+name: Nia Windows ARM64 experiment
+
+on:
+  push:
+    branches: [test]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compile:
+    name: Build compiler and cross-compile Windows artifacts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      LLVM_SYS_231_PREFIX: /usr/lib/llvm-23
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install LLVM 23.1
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --location https://apt.llvm.org/llvm-snapshot.gpg.key -o "$RUNNER_TEMP/llvm.key"
+          gpg --dearmor < "$RUNNER_TEMP/llvm.key" | sudo tee /usr/share/keyrings/apt.llvm.org.gpg >/dev/null
+          echo 'deb [signed-by=/usr/share/keyrings/apt.llvm.org.gpg] https://apt.llvm.org/noble/ llvm-toolchain-noble-23 main' | sudo tee /etc/apt/sources.list.d/llvm-23.list >/dev/null
+          sudo apt-get update
+          sudo apt-get install --yes llvm-23-dev libpolly-23-dev lld-23 clang-23
+          /usr/lib/llvm-23/bin/llvm-config --version
+          echo '/usr/lib/llvm-23/bin' >> "$GITHUB_PATH"
+      - name: Install stable Rust
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target/debug
+          key: nia-arm64-compiler-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
+          restore-keys: nia-arm64-compiler-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}-
+      - name: Check and produce current compiler
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo check --locked -p nia-cli
+          # Build the compiler required to produce the requested Nia artifacts.
+          cargo build --locked -p nia-cli
+          target/debug/nia --version
+      - name: Independently attempt both targets and product kinds
+        shell: bash
+        run: |
+          set -uo pipefail
+          compiler="$GITHUB_WORKSPACE/target/debug/nia"
+          for target in aarch64-pc-windows-msvc x86_64-pc-windows-msvc; do
+            out="nia-windows-arm64/out/$target"
+            mkdir -p "$out"
+            "$compiler" --version > "$out/compiler-version.log" 2>&1
+            "$compiler" emit --obj nia-windows-arm64/math.nia --resource-root lib --target "$target" --out-dir "$out/objects" > "$out/nia-objects.log" 2>&1
+            objects_exit=$?
+            "$compiler" emit --exe nia-windows-arm64/main.nia --resource-root lib --target "$target" -o "$out/pure-nia.exe" > "$out/nia-executable.log" 2>&1
+            executable_exit=$?
+            printf '{"commit":"%s","target":"%s","objects_exit":%s,"executable_exit":%s}\n' "$GITHUB_SHA" "$target" "$objects_exit" "$executable_exit" > "$out/compile-results.json"
+            cat "$out/compile-results.json" "$out/nia-objects.log" "$out/nia-executable.log"
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-cross-compiled
+          path: nia-windows-arm64/out/
+          if-no-files-found: error
+
+  run:
+    name: ${{ matrix.target }} on native Windows ARM64
+    needs: compile
+    runs-on: windows-11-arm
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [aarch64-pc-windows-msvc, x86_64-pc-windows-msvc]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-cross-compiled
+          path: nia-windows-arm64/out/
+      - name: Archive, link, inspect and attempt execution
+        shell: pwsh
+        run: ./nia-windows-arm64/test.ps1 -Target '${{ matrix.target }}' -Prepared
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nia-${{ matrix.target }}-${{ github.run_attempt }}
+          path: nia-windows-arm64/out/${{ matrix.target }}/
+          if-no-files-found: warn
