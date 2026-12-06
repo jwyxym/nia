@@ -76,12 +76,14 @@ jobs:
           Expand-Archive $archives[0].FullName $installed
           $compiler = (Get-ChildItem $installed -Recurse -Filter nia.exe).FullName
           $server = (Get-ChildItem $installed -Recurse -Filter nia-lsp.exe).FullName
+          Push-Location $env:RUNNER_TEMP
           & $compiler --version
           if ($LASTEXITCODE -ne 0) { throw 'Packaged compiler failed' }
           & $server --version
           if ($LASTEXITCODE -ne 0) { throw 'Packaged LSP failed' }
-          & ./nia-windows-arm64/test.ps1 -Target aarch64-pc-windows-msvc -Nia $compiler
+          & "$env:GITHUB_WORKSPACE/nia-windows-arm64/test.ps1" -Target aarch64-pc-windows-msvc -Nia $compiler
           if ($LASTEXITCODE -ne 0) { throw 'Packaged native compiler smoke failed' }
+          Pop-Location
       - uses: actions/upload-artifact@v4
         if: always()
         with:
