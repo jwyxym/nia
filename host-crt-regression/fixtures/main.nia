@@ -1,0 +1,13 @@
+using std::io;
+using std::process;
+
+pub fun main(init: process::Init) process::ExitCode!() {
+	_ = init;
+	let a: i32 = 20;
+	let b: i32 = 22;
+	if a + b != 42 {
+		return process::ExitCode(1)!;
+	}
+	io::debugPrint("PURE_NIA_OK: 20 + 22 = 42\n", []).?;
+	!()
+}

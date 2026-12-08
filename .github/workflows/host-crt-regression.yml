@@ -1,0 +1,116 @@
+name: Host CRT baseline and fix regression
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ci/host-crt-regression]
+
+permissions:
+  contents: read
+
+jobs:
+  compile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        edition: [baseline, fixed]
+        target: [aarch64-pc-windows-msvc, x86_64-pc-windows-msvc]
+    env:
+      LLVM_SYS_231_PREFIX: /usr/lib/llvm-23
+      BASELINE_SHA: e2327dfc6658fdabdfddbeeea9d130139bd8b028
+      FIXED_SHA: ea8d688824cb7c0f62316a8bb39705e6fd3eefe9
+      EDITION: ${{ matrix.edition }}
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: regression-tools
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.edition == 'baseline' && 'e2327dfc6658fdabdfddbeeea9d130139bd8b028' || 'pr/host-crt-upstream' }}
+          path: source
+      - name: Install LLVM 23 and stable Rust
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --location https://apt.llvm.org/llvm-snapshot.gpg.key -o "$RUNNER_TEMP/llvm.key"
+          gpg --dearmor < "$RUNNER_TEMP/llvm.key" | sudo tee /usr/share/keyrings/apt.llvm.org.gpg >/dev/null
+          echo 'deb [signed-by=/usr/share/keyrings/apt.llvm.org.gpg] https://apt.llvm.org/noble/ llvm-toolchain-noble-23 main' | sudo tee /etc/apt/sources.list.d/llvm-23.list >/dev/null
+          sudo apt-get update
+          sudo apt-get install --yes llvm-23-dev libpolly-23-dev lld-23 clang-23
+          echo '/usr/lib/llvm-23/bin' >> "$GITHUB_PATH"
+          /usr/lib/llvm-23/bin/llvm-config --version
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            source/target/debug
+          key: host-crt-${{ runner.os }}-${{ matrix.edition }}-${{ hashFiles('source/Cargo.lock') }}-${{ github.run_id }}
+          restore-keys: host-crt-${{ runner.os }}-${{ matrix.edition }}-${{ hashFiles('source/Cargo.lock') }}-
+      - name: Check, build and compile fixtures
+        shell: bash
+        working-directory: source
+        run: |
+          set -euo pipefail
+          out="$GITHUB_WORKSPACE/out"
+          fixtures="$GITHUB_WORKSPACE/regression-tools/host-crt-regression/fixtures"
+          mkdir -p "$out"
+          sha="$(git rev-parse HEAD)"
+          expected="$BASELINE_SHA"
+          if [[ "$EDITION" == fixed ]]; then expected="$FIXED_SHA"; fi
+          [[ "$sha" == "$expected" ]] || { echo "Unexpected source SHA: $sha != $expected"; exit 1; }
+          printf '%s\n' "$sha" > "$out/source-sha.txt"
+          cargo check --locked -p nia-cli 2>&1 | tee "$out/cargo-check.log"
+          cargo build --locked -p nia-cli 2>&1 | tee "$out/cargo-build.log"
+          compiler="$PWD/target/debug/nia"
+          "$compiler" --version | tee "$out/compiler-version.log"
+          cache="$out/nia-cache"
+          emit_objects() {
+            local mode="$1"
+            shift
+            "$compiler" emit --obj "$fixtures/math.nia" --resource-root "$PWD/lib" --target "$TARGET" --cache-dir "$cache" --out-dir "$out/$mode" "$@" > "$out/$mode.log" 2>&1
+          }
+          emit_objects default
+          if [[ "$EDITION" == fixed ]]; then
+            emit_objects host --builtin-runtime host
+            emit_objects default-again
+          fi
+          "$compiler" emit --exe "$fixtures/main.nia" --resource-root "$PWD/lib" --target "$TARGET" -o "$out/pure-nia.exe" > "$out/pure-nia.log" 2>&1
+          printf '{"source_sha":"%s","workflow_sha":"%s","run_id":"%s","edition":"%s","target":"%s","modes":"%s","compile_ok":true}\n' "$sha" "$GITHUB_SHA" "$GITHUB_RUN_ID" "$EDITION" "$TARGET" "$(if [[ "$EDITION" == fixed ]]; then echo default,host,default-again; else echo default; fi)" > "$out/manifest.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: compiled-${{ matrix.edition }}-${{ matrix.target }}
+          path: out/
+          if-no-files-found: warn
+
+  execute:
+    needs: compile
+    runs-on: windows-11-arm
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        edition: [baseline, fixed]
+        target: [aarch64-pc-windows-msvc, x86_64-pc-windows-msvc]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: compiled-${{ matrix.edition }}-${{ matrix.target }}
+          path: out/${{ matrix.edition }}/${{ matrix.target }}
+      - name: Archive, link and run
+        shell: pwsh
+        run: |
+          ./host-crt-regression/fixtures/run.ps1 -Edition '${{ matrix.edition }}' -Target '${{ matrix.target }}' -ArtifactRoot 'out/${{ matrix.edition }}/${{ matrix.target }}'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: results-${{ matrix.edition }}-${{ matrix.target }}-${{ github.run_attempt }}
+          path: out/${{ matrix.edition }}/${{ matrix.target }}/
+          if-no-files-found: error
