@@ -9,7 +9,9 @@ void nia_fill(uint8_t *dest, uint8_t value, size_t len);
 
 int main(void) {
 	uint8_t source[8192], dest[8192];
-	if (nia_add(20, 22) != 42) { return 1; }
+	int32_t result = nia_add(20, 22);
+	printf("C_NIA_RESULT: 20 + 22 = %d\n", (int)result);
+	if (result != 42) { return 1; }
 	for (size_t i = 0; i < sizeof(source); ++i) { source[i] = (uint8_t)(i % 251); }
 	nia_copy(dest, source, sizeof(source));
 	for (size_t i = 0; i < sizeof(source); ++i) {
