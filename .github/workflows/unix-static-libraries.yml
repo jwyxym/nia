@@ -1,0 +1,118 @@
+name: Linux and macOS native static libraries
+
+on:
+  push:
+    branches: [ci/unix-static-libraries]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  static-library:
+    name: ${{ matrix.platform }} / ${{ matrix.edition }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        edition: [baseline, fixed]
+        platform: [linux-x64, linux-arm64, macos-x64, macos-arm64]
+        include:
+          - platform: linux-x64
+            runner: ubuntu-24.04
+            target: x86_64-unknown-linux
+          - platform: linux-arm64
+            runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux
+          - platform: macos-x64
+            runner: macos-15-intel
+            target: x86_64-apple-macos
+          - platform: macos-arm64
+            runner: macos-15
+            target: aarch64-apple-macos
+    env:
+      TARGET: ${{ matrix.target }}
+      EDITION: ${{ matrix.edition }}
+      EXPECTED_SHA: ${{ matrix.edition == 'baseline' && 'e2327dfc6658fdabdfddbeeea9d130139bd8b028' || 'ea8d688824cb7c0f62316a8bb39705e6fd3eefe9' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: checks
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.EXPECTED_SHA }}
+          path: source
+      - name: Install Linux LLVM 23
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key -o "$RUNNER_TEMP/llvm.key"
+          gpg --dearmor < "$RUNNER_TEMP/llvm.key" | sudo tee /usr/share/keyrings/apt.llvm.org.gpg >/dev/null
+          echo 'deb [signed-by=/usr/share/keyrings/apt.llvm.org.gpg] https://apt.llvm.org/noble/ llvm-toolchain-noble-23 main' | sudo tee /etc/apt/sources.list.d/llvm-23.list >/dev/null
+          sudo apt-get update
+          sudo apt-get install --yes llvm-23-dev libpolly-23-dev clang-23 lld-23
+          echo 'LLVM_SYS_231_PREFIX=/usr/lib/llvm-23' >> "$GITHUB_ENV"
+      - name: Set macOS LLVM prefix
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          echo "LLVM_SYS_231_PREFIX=$GITHUB_WORKSPACE/source/target/llvm-static/install" >> "$GITHUB_ENV"
+      - uses: actions/cache@v4
+        if: runner.os == 'macOS'
+        id: llvm
+        with:
+          path: source/target/llvm-static/install
+          key: nia-unix-static-llvm-23.1.2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('source/tools/llvm/build-static.sh') }}
+      - name: Build native macOS LLVM 23
+        if: runner.os == 'macOS' && steps.llvm.outputs.cache-hit != 'true'
+        shell: bash
+        env:
+          LLVM_BUILD_JOBS: '3'
+          LLVM_TARGETS_TO_BUILD: X86;AArch64
+          LLVM_ENABLE_PROJECTS: lld
+        run: bash source/tools/llvm/build-static.sh
+      - name: Install Rust and verify native tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+          uname -a
+          rustc -vV
+          "$LLVM_SYS_231_PREFIX/bin/llvm-config" --version
+          echo "$LLVM_SYS_231_PREFIX/bin" >> "$GITHUB_PATH"
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            source/target/debug
+          key: unix-static-rust-${{ runner.os }}-${{ runner.arch }}-${{ matrix.edition }}-${{ hashFiles('source/Cargo.lock') }}-${{ github.run_id }}
+          restore-keys: unix-static-rust-${{ runner.os }}-${{ runner.arch }}-${{ matrix.edition }}-${{ hashFiles('source/Cargo.lock') }}-
+      - name: Check and build compiler
+        shell: bash
+        working-directory: source
+        run: |
+          set -euo pipefail
+          mkdir -p "$GITHUB_WORKSPACE/results"
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          features=()
+          if [[ "$RUNNER_OS" == macOS ]]; then features=(--no-default-features --features llvm-static); fi
+          cargo check --locked -p nia-cli "${features[@]}" 2>&1 | tee "$GITHUB_WORKSPACE/results/cargo-check.log"
+          cargo build --locked -p nia-cli "${features[@]}" 2>&1 | tee "$GITHUB_WORKSPACE/results/cargo-build.log"
+      - name: Archive, link and run static libraries
+        shell: bash
+        env:
+          SOURCE_ROOT: ${{ github.workspace }}/source
+          OUT_ROOT: ${{ github.workspace }}/results
+        run: python3 checks/unix-static-check/run.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: static-library-${{ matrix.platform }}-${{ matrix.edition }}-${{ github.run_attempt }}
+          path: |
+            results/
+            !results/nia-cache/**
+          if-no-files-found: warn

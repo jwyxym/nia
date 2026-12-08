@@ -1,0 +1,21 @@
+using std::builtin;
+
+pub extern fun nia_add(a: i32, b: i32) i32 {
+	a + b
+}
+
+pub extern fun nia_copy(dest: &mut u8, source: &u8, len: usize) {
+	builtin::memcpy(&mut dest[0..len], &source[0..len]);
+}
+
+pub extern fun nia_move(dest: &mut u8, source: &u8, len: usize) {
+	builtin::memmove(&mut dest[0..len], &source[0..len]);
+}
+
+pub extern fun nia_fill(dest: &mut u8, value: u8, len: usize) {
+	builtin::memset(&mut dest[0..len], value);
+}
+
+pub extern fun nia_zero(dest: &mut u8, len: usize) {
+	builtin::memset(&mut dest[0..len], 0);
+}
