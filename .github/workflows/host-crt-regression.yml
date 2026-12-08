@@ -74,6 +74,7 @@ jobs:
             local mode="$1"
             shift
             "$compiler" emit --obj "$fixtures/math.nia" --resource-root "$PWD/lib" --target "$TARGET" --cache-dir "$cache" --out-dir "$out/$mode" "$@" > "$out/$mode.log" 2>&1
+            "$compiler" emit --obj "$fixtures/add-only.nia" --resource-root "$PWD/lib" --target "$TARGET" --cache-dir "$cache" --out-dir "$out/$mode-add" "$@" > "$out/$mode-add.log" 2>&1
           }
           emit_objects default
           if [[ "$EDITION" == fixed ]]; then

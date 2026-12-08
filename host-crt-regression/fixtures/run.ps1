@@ -66,8 +66,38 @@ function ExerciseMode([string]$Mode) {
 		foreach ($symbol in @('memcpy', 'memmove', 'memset')) {
 			$definitions = @($symbols | Where-Object { $_ -match "\bSECT\w+\b.*\bExternal\b.*\|\s*$symbol\s*$" })
 			$undefined = @($symbols | Where-Object { $_ -match "\bUNDEF\b.*\bExternal\b.*\|\s*$symbol\s*$" })
-			$valid = if ($Mode -eq 'host') { $definitions.Count -eq 0 } else { $definitions.Count -gt 0 }
+			$valid = if ($Mode -eq 'host') { $definitions.Count -eq 0 -and $undefined.Count -gt 0 } else { $definitions.Count -gt 0 }
 			Record "$Mode-$symbol-symbol" $valid "definitions=$($definitions.Count), undefined=$($undefined.Count)"
+		}
+		# Directly linking every emitted object is also a supported C interop use.
+		$directExe = Join-Path $out "$Mode-direct.exe"
+		$directCode = Tool "$Mode-direct-crt-link" cl.exe (@('/nologo', '/W4', (Join-Path $PSScriptRoot 'main.c')) + @($objects.FullName) + @("/Fo$(Join-Path $out "$Mode-direct-main.obj")", "/Fe$directExe", '/link', "/MACHINE:$architecture"))
+		if ($Mode -eq 'host') {
+			Record "$Mode-direct-crt-link" ($directCode -eq 0) "Expected direct-object CRT link success; exit $directCode"
+			if ($directCode -eq 0) { RunExe "$Mode-direct-crt-run" $directExe 'C_NIA_OK' }
+		} else {
+			$text = Get-Content (Join-Path $out "$Mode-direct-crt-link.log") -Raw
+			$matched = $directCode -ne 0 -and $text -match 'LNK1169' -and $text -match 'LNK2005[^\r\n]*\bmemcpy\b' -and $text -match 'LNK2005[^\r\n]*\bmemmove\b'
+			if ($directCode -eq 0) {
+				Record "$Mode-direct-crt-no-collision" $true 'No duplicate symbol in this link arrangement'
+				RunExe "$Mode-direct-crt-run" $directExe 'C_NIA_OK'
+			} else {
+				Record "$Mode-direct-crt-memory-collision" $matched "Memory LNK2005/LNK1169 confirmed; exit $directCode"
+			}
+		}
+		$addObjects = @(Get-ChildItem (Join-Path $out "$Mode-add") -Recurse -File | Where-Object { $_.Extension -in '.o', '.obj' })
+		if ($addObjects.Count -eq 0) { throw 'No add-only objects' }
+		$addLib = Join-Path $out "$Mode-add.lib"
+		RequireTool "$Mode-add-archive" lib.exe (@('/nologo', "/MACHINE:$architecture", "/OUT:$addLib") + @($addObjects.FullName))
+		$addExe = Join-Path $out "$Mode-add.exe"
+		$addCode = Tool "$Mode-add-crt-link" cl.exe @('/nologo', '/W4', (Join-Path $PSScriptRoot 'add-only.c'), $addLib, "/Fo$(Join-Path $out "$Mode-add-main.obj")", "/Fe$addExe", '/link', '/VERBOSE:LIB', "/MACHINE:$architecture")
+		if ($Mode -eq 'host') {
+			Record "$Mode-add-crt-link" ($addCode -eq 0) "Host add-only CRT link exit $addCode"
+			if ($addCode -eq 0) { RunExe "$Mode-add-crt-run" $addExe 'C_NIA_ADD_OK' }
+		} else {
+			$text = Get-Content (Join-Path $out "$Mode-add-crt-link.log") -Raw
+			$collision = $addCode -ne 0 -and $text -match 'LNK1169' -and $text -match 'LNK2005[^\r\n]*\b(memcpy|memmove|memset)\b'
+			Record "$Mode-add-crt-reproduced" $collision "Original add-only sample must reproduce memory LNK2005/LNK1169; exit $addCode"
 		}
 		$library = Join-Path $out "$Mode.lib"
 		RequireTool "$Mode-archive" lib.exe (@('/nologo', "/MACHINE:$architecture", "/OUT:$library") + @($objects.FullName))
@@ -77,9 +107,8 @@ function ExerciseMode([string]$Mode) {
 			Record "$Mode-crt-link" ($code -eq 0) "Expected successful default CRT link; exit $code"
 			if ($code -eq 0) { RunExe "$Mode-crt-run" $exe 'C_NIA_OK' }
 		} else {
-			$text = Get-Content (Join-Path $out "$Mode-crt-link.log") -Raw
-			$matched = $code -ne 0 -and $text -match 'LNK1169' -and $text -match 'LNK2005[^\r\n]*\bmemcpy\b' -and $text -match 'LNK2005[^\r\n]*\bmemmove\b'
-			Record "$Mode-crt-expected-collision" $matched "Expected LNK2005 for memcpy AND memmove plus LNK1169; exit $code"
+			Record "$Mode-crt-archive-link" ($code -eq 0) "Archive extraction can avoid duplicate CRT symbols; exit $code"
+			if ($code -eq 0) { RunExe "$Mode-crt-archive-run" $exe 'C_NIA_OK' }
 			$bare = Join-Path $out "$Mode-bare.exe"
 			RequireTool "$Mode-bare-link" cl.exe @('/nologo', '/W4', '/GS-', '/Zl', (Join-Path $PSScriptRoot 'main-bare.c'), $library, "/Fo$(Join-Path $out "$Mode-bare.obj")", "/Fe$bare", '/link', '/NODEFAULTLIB', '/ENTRY:mainCRTStartup', '/SUBSYSTEM:CONSOLE', 'kernel32.lib', "/MACHINE:$architecture")
 			RunExe "$Mode-bare-run" $bare 'C_NIA_BARE_OK'
