@@ -1,0 +1,143 @@
+name: SQLite dependency platform verification
+on:
+  push:
+    branches: [ci/dependency-build-exports]
+    paths:
+      - '.github/workflows/sqlite-dependency.yml'
+      - 'tools/ci/verify-sqlite-dependency.ps1'
+      - 'examples/build/sqlite-dependency/**'
+      - 'crates/**'
+      - 'lib/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: sqlite-dependency-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  verify:
+    name: SQLite (${{ matrix.name }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux-x64
+            runner: ubuntu-24.04
+            cross: false
+          - name: windows-x64
+            runner: windows-2025
+            cross: false
+          - name: macos-arm64
+            runner: macos-15
+            cross: false
+          - name: linux-to-aarch64
+            runner: ubuntu-24.04
+            cross: true
+    env:
+      LLVM_SYS_231_PREFIX: ${{ github.workspace }}/target/llvm-static/install
+      LLVM_SOURCE_ROOT: ${{ github.workspace }}/target/llvm-source
+      LLVM_BUILD_ROOT: ${{ github.workspace }}/target/llvm-static/build
+      LLVM_TARGETS_TO_BUILD: X86;AArch64
+      LLVM_ENABLE_PROJECTS: clang;lld
+      LLVM_BUILD_JOBS: '2'
+      MACOSX_DEPLOYMENT_TARGET: '15.0'
+      CARGO_TERM_COLOR: always
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Linux prerequisites
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes cmake ninja-build gcc g++ make curl git gcc-aarch64-linux-gnu qemu-user file
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Cross Rust and C setup
+        if: matrix.cross
+        run: |
+          rustup target add aarch64-unknown-linux-gnu
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          'CC_aarch64_unknown_linux_gnu=aarch64-linux-gnu-gcc' >> $env:GITHUB_ENV
+          'AR_aarch64_unknown_linux_gnu=aarch64-linux-gnu-ar' >> $env:GITHUB_ENV
+      - name: Restore Unix LLVM
+        if: runner.os != 'Windows'
+        id: unix-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: target/llvm-static/install
+          key: nia-llvm-23.1.2-${{ env.LLVM_TARGETS_TO_BUILD }}-${{ env.LLVM_ENABLE_PROJECTS }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/llvm/build-static.sh') }}
+      - name: Restore Windows LLVM
+        if: runner.os == 'Windows'
+        id: windows-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: target/llvm-static/install
+          key: nia-llvm-23.1.2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/llvm/build-static.ps1', 'tools/windows/*.ps1') }}
+      - name: Build Unix LLVM when absent
+        if: runner.os != 'Windows' && steps.unix-cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: tools/llvm/build-static.sh
+      - name: Build Windows LLVM when absent
+        if: runner.os == 'Windows' && steps.windows-cache.outputs.cache-hit != 'true'
+        run: tools/llvm/build-static.ps1
+      - name: Configure Windows C compiler and SDK
+        if: runner.os == 'Windows'
+        run: |
+          . ./tools/windows/msvc-env.ps1
+          $null = Initialize-MsvcEnvironment -Architecture x64
+          @("PATH=$env:PATH", "LIB=$env:LIB", "INCLUDE=$env:INCLUDE") | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Verify LLVM
+        run: |
+          $suffix = if ($IsWindows) { '.exe' } else { '' }
+          $version = & "$env:LLVM_SYS_231_PREFIX/bin/llvm-config$suffix" --version
+          if ($LASTEXITCODE -ne 0 -or $version.Trim() -ne '23.1.2') { throw 'Unexpected LLVM version.' }
+          $mode = & "$env:LLVM_SYS_231_PREFIX/bin/llvm-config$suffix" --shared-mode
+          if ($LASTEXITCODE -ne 0 -or $mode.Trim() -ne 'static') { throw 'Expected static LLVM.' }
+          "$env:LLVM_SYS_231_PREFIX/bin" >> $env:GITHUB_PATH
+          "CLANG=$env:LLVM_SYS_231_PREFIX/bin/clang$suffix" >> $env:GITHUB_ENV
+      - name: Save Unix LLVM
+        if: runner.os != 'Windows' && steps.unix-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: target/llvm-static/install
+          key: ${{ steps.unix-cache.outputs.cache-primary-key }}
+      - name: Save Windows LLVM
+        if: runner.os == 'Windows' && steps.windows-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: target/llvm-static/install
+          key: ${{ steps.windows-cache.outputs.cache-primary-key }}
+      - name: Build Nia
+        run: |
+          if ($IsWindows) {
+            cargo build --locked --release -p nia-cli --no-default-features --features llvm-static --target x86_64-pc-windows-msvc
+          } else {
+            cargo build --locked --release -p nia-cli --no-default-features --features llvm-static
+          }
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify actual SQLite consumer
+        run: |
+          $binary = if ($IsWindows) { 'target/x86_64-pc-windows-msvc/release/nia.exe' } else { 'target/release/nia' }
+          if ('${{ matrix.cross }}' -eq 'true') {
+            ./tools/ci/verify-sqlite-dependency.ps1 -Nia $binary -Target aarch64-unknown-linux -Cross
+          } else {
+            ./tools/ci/verify-sqlite-dependency.ps1 -Nia $binary
+          }
+      - name: Upload SQLite evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: sqlite-dependency-${{ matrix.name }}
+          path: |
+            target/sqlite-dependency-evidence/**/*.log
+            target/sqlite-dependency-evidence/**/result.txt
+          if-no-files-found: warn
+          retention-days: 14

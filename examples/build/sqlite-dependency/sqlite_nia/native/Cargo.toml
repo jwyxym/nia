@@ -1,0 +1,16 @@
+[package]
+name = "sqlite_nia_native"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+name = "sqlite_nia_native"
+crate-type = ["staticlib"]
+
+[dependencies]
+libsqlite3-sys = { version = "0.35", features = ["bundled"] }
+
+# Unwinding is required for catch_unwind at every exported ABI entry point.
+[profile.release]
+panic = "unwind"

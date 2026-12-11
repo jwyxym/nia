@@ -1,0 +1,25 @@
+// Stable C ABI. Buffers are UTF-8 bytes, not Nia's Unicode scalar char arrays.
+pub extern fun sn_open(data: &u8, len: usize, flags: i32, out: &mut usize) i32;
+pub extern fun sn_close(db: usize) i32;
+pub extern fun sn_exec(db: usize, data: &u8, len: usize) i32;
+pub extern fun sn_prepare(db: usize, data: &u8, len: usize, out: &mut usize) i32;
+pub extern fun sn_finalize(stmt: usize) i32;
+pub extern fun sn_step(stmt: usize) i32;
+pub extern fun sn_reset(stmt: usize) i32;
+pub extern fun sn_clear_bindings(stmt: usize) i32;
+pub extern fun sn_bind_null(stmt: usize, index: i32) i32;
+pub extern fun sn_bind_i64(stmt: usize, index: i32, value: i64) i32;
+pub extern fun sn_bind_f64(stmt: usize, index: i32, value: f64) i32;
+pub extern fun sn_bind_text(stmt: usize, index: i32, data: &u8, len: usize) i32;
+pub extern fun sn_bind_blob(stmt: usize, index: i32, data: &u8, len: usize) i32;
+pub extern fun sn_column_count(stmt: usize) i32;
+pub extern fun sn_column_type(stmt: usize, index: i32) i32;
+pub extern fun sn_column_i64(stmt: usize, index: i32) i64;
+pub extern fun sn_column_f64(stmt: usize, index: i32) f64;
+pub extern fun sn_column_copy(stmt: usize, index: i32, buffer: &mut u8, capacity: usize, outLen: &mut usize) i32;
+pub extern fun sn_column_name_copy(stmt: usize, index: i32, buffer: &mut u8, capacity: usize, outLen: &mut usize) i32;
+pub extern fun sn_error_copy(db: usize, buffer: &mut u8, capacity: usize, outLen: &mut usize) i32;
+pub extern fun sn_version_copy(buffer: &mut u8, capacity: usize, outLen: &mut usize) i32;
+pub extern fun sn_changes(db: usize) i64;
+pub extern fun sn_last_insert_rowid(db: usize) i64;
+pub extern fun sn_busy_timeout(db: usize, milliseconds: i32) i32;

@@ -1,0 +1,92 @@
+using std::build;
+using std::slice;
+
+// Nia's canonical Linux/macOS names are not Cargo target triples.
+fun cargoTarget(target: build::TargetView) build::Error!&[char] {
+	if target.name().equals(&"x86_64-unknown-linux") { return !&"x86_64-unknown-linux-gnu"; }
+	if target.name().equals(&"aarch64-unknown-linux") { return !&"aarch64-unknown-linux-gnu"; }
+	if target.name().equals(&"x86_64-pc-windows-msvc") { return !&"x86_64-pc-windows-msvc"; }
+	if target.name().equals(&"aarch64-pc-windows-msvc") { return !&"aarch64-pc-windows-msvc"; }
+	if target.name().equals(&"x86_64-apple-macos") { return !&"x86_64-apple-darwin"; }
+	if target.name().equals(&"aarch64-apple-macos") { return !&"aarch64-apple-darwin"; }
+	.Invalid { operation: .Validate, subject: .Targets }!
+}
+
+fun archivePath(target: build::TargetView) build::Error!build::BuildPathView {
+	if target.name().equals(&"x86_64-unknown-linux") { return !.init(&"cargo/x86_64-unknown-linux-gnu/release/libsqlite_nia_native.a"); }
+	if target.name().equals(&"aarch64-unknown-linux") { return !.init(&"cargo/aarch64-unknown-linux-gnu/release/libsqlite_nia_native.a"); }
+	if target.name().equals(&"x86_64-pc-windows-msvc") { return !.init(&"cargo/x86_64-pc-windows-msvc/release/sqlite_nia_native.lib"); }
+	if target.name().equals(&"aarch64-pc-windows-msvc") { return !.init(&"cargo/aarch64-pc-windows-msvc/release/sqlite_nia_native.lib"); }
+	if target.name().equals(&"x86_64-apple-macos") { return !.init(&"cargo/x86_64-apple-darwin/release/libsqlite_nia_native.a"); }
+	if target.name().equals(&"aarch64-apple-macos") { return !.init(&"cargo/aarch64-apple-darwin/release/libsqlite_nia_native.a"); }
+	.Invalid { operation: .Validate, subject: .Targets }!
+}
+
+pub fun build(b: &mut build::Build) build::Error!() {
+	let target = b.artifactTarget();
+	let triple = cargoTarget(target).?;
+	let path = archivePath(target).?;
+	let arguments = [
+		build::CommandArgument::literal(&"build"),
+		build::CommandArgument::literal(&"--locked"),
+		build::CommandArgument::literal(&"--release"),
+		build::CommandArgument::literal(&"--manifest-path"),
+		build::CommandArgument::packageInput(b.rootPackage(), .init(&"native/Cargo.toml")),
+		build::CommandArgument::literal(&"--target"),
+		build::CommandArgument::literal(triple),
+		build::CommandArgument::literal(&"--target-dir"),
+		build::CommandArgument::buildOutputDirectory(.init(&"cargo")),
+	];
+	// search() deliberately remains Uncacheable: Cargo reads the lockfile,
+	// source tree, registry, Rust installation and inherited cross-toolchain env.
+	let producer = b.addExternalCommandStep(
+		&"compile-sqlite-native",
+		build::ExternalCommandOptions::search(&"cargo").withArguments(&arguments[..]),
+	).?;
+	let linuxLibraries = [
+		build::SystemLibrary::init(&"dl", .Default),
+		build::SystemLibrary::init(&"pthread", .Default),
+		build::SystemLibrary::init(&"m", .Default),
+		build::SystemLibrary::init(&"rt", .Default),
+		build::SystemLibrary::init(&"util", .Default),
+		build::SystemLibrary::init(&"c", .Default),
+		build::SystemLibrary::init(&"gcc_s", .Default),
+	];
+	let windowsLibraries = [
+		build::SystemLibrary::init(&"kernel32", .Default),
+		build::SystemLibrary::init(&"advapi32", .Default),
+		build::SystemLibrary::init(&"userenv", .Default),
+		build::SystemLibrary::init(&"ws2_32", .Default),
+		build::SystemLibrary::init(&"bcrypt", .Default),
+		build::SystemLibrary::init(&"ntdll", .Default),
+	];
+	let macosLibraries = [
+		build::SystemLibrary::init(&"System", .Default),
+		build::SystemLibrary::init(&"resolv", .Default),
+		build::SystemLibrary::init(&"iconv", .Default),
+	];
+	let libraries = if target.os().equals(&"linux") {
+		&linuxLibraries[..]
+	} else if target.os().equals(&"windows") {
+		&windowsLibraries[..]
+	} else {
+		&macosLibraries[..]
+	};
+	let mut options = build::NativeArchiveOptions::init(path, producer)
+		.withTarget(target)
+		.withSystemLibraries(libraries);
+	// Fixture-specific Ubuntu 24.04 cross SDK, not a portable SDK discovery API.
+	let crossPaths: [&[char]; 2] = [
+		&"/usr/aarch64-linux-gnu/lib",
+		&"/usr/lib/gcc-cross/aarch64-linux-gnu/13",
+	];
+	if b.hostTarget().os().equals(&"linux")
+		and target.name().equals(&"aarch64-unknown-linux")
+		and not target.equals(b.hostTarget())
+	{
+		options = options.withLibraryPaths(&crossPaths[..]);
+	}
+	let archive = b.exportNativeArchive(&"sqlite-native", options).?;
+	b.setDefaultStep(archive).?;
+	!()
+}

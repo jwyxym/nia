@@ -1,0 +1,7 @@
+[package]
+name = "sqlite_nia"
+version = "0.1.0"
+protocol-epoch = 4
+
+[library]
+path = "lib/root.nia"
