@@ -90,6 +90,16 @@ _ = b.exportNativeArchive("native-export",
 - [x] 已创建并推送两个新分支；没有推送或修改 `main`。
 - [ ] 完整编译与端到端样例验证：等待 GitHub Actions 结果。
 
+### 可复核入口
+
+- [功能分支](https://github.com/jwyxym/nia/tree/feat/dependency-build-exports)
+- [Actions 验证分支](https://github.com/jwyxym/nia/tree/ci/dependency-build-exports)
+- [该分支的 Actions 运行记录](https://github.com/jwyxym/nia/actions/workflows/native-dependency.yml?query=branch%3Aci%2Fdependency-build-exports)
+
+首次运行需要从源码构建 LLVM，后续使用同一精确缓存。等待该步骤不等于 Nia 编译或样例验证已成功。追加提交可能替换尚未启动的 pending 运行；应检查最新提交对应的运行结果，而不是仅查看早期提交。
+
+CI 额外断言三个消费者均恰好产生一份桥接归档，以覆盖同一物理包经过不同依赖 alias 的去重。
+
 本地尝试 `cargo check -p nia-build -p nia-cli`，在 `nia-llvm` / `llvm-sys` 依赖阶段因缺少 LLVM 23 的 `llvm-config` 而失败；不能据此宣称构建系统集成代码已通过完整编译。本地未运行 `cargo build`、`cargo test` 或 `cargo fmt`。Actions 中只运行 compiler build 和样例接入验证，不运行 Rust test/format suites。
 
 ## 已知限制与评审重点
