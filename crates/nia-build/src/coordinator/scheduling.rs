@@ -387,7 +387,7 @@ fn outcome_kind(outcome: &ActionOutcome, action: &PlanAction) -> ProgressOutcome
             ProgressOutcome::Executed
         }
         ActionOutcome::Succeeded(Some(ActionCacheOutcome::Miss(_))) => ProgressOutcome::Executed,
-        ActionOutcome::Succeeded(None) if matches!(action.kind, ActionKind::Aggregate) => {
+        ActionOutcome::Succeeded(None) if matches!(action.kind, ActionKind::Aggregate | ActionKind::NativeArchive(_)) => {
             ProgressOutcome::NoWork
         }
         ActionOutcome::Succeeded(None) => ProgressOutcome::Executed,
