@@ -460,7 +460,7 @@ pub mod formats {
     use super::{PersistedFormat, PersistedNamespace};
 
     /// Immutable action graph handed from a build runner to the coordinator.
-    pub const BUILD_PLAN: PersistedFormat = PersistedFormat::new("build-plan", b"NIA-PLN\x05");
+    pub const BUILD_PLAN: PersistedFormat = PersistedFormat::new("build-plan", b"NIA-PLN\x06");
     /// Durable compiler configuration and plan published by the build coordinator.
     pub const CONFIGURED_PLAN: PersistedFormat =
         PersistedFormat::new("configured-plan", b"NIACPLAN");

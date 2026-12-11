@@ -67,7 +67,7 @@ impl PlanDependencyScopes {
                         .root_aliases
                         .get(alias)
                         .map(|scope| BTreeSet::from([*scope])),
-                    PlanPackageSource::Local(_) => None,
+                    PlanPackageSource::Local(_) | PlanPackageSource::ResolvedDependency(_) => None,
                 }
                 .or_else(|| {
                     let root = package_root(package)?.canonicalize().ok()?;

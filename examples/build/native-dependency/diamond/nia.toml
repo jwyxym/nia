@@ -1,0 +1,11 @@
+[package]
+name = "native_diamond"
+version = "0.1.0"
+
+[[executable]]
+name = "consumer"
+path = "src/main.nia"
+
+[dependencies]
+bridge = { path = "../bridge" }
+relay = { path = "../relay" }

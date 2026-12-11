@@ -1,0 +1,10 @@
+[package]
+name = "native_consumer"
+version = "0.1.0"
+
+[[executable]]
+name = "consumer"
+path = "src/main.nia"
+
+[dependencies]
+bridge = { path = "../bridge" }

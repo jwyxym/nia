@@ -1,0 +1,5 @@
+using bridge;
+
+pub fun add(left: i32, right: i32) i32 {
+	bridge::native_bridge_add(left, right)
+}

@@ -4,7 +4,7 @@
 // validated Build handles, retained step records, and their graph edges.
 
 using root::build::artifacts;
-using root::build::commands::{validateExternalCommand, validateRunArguments};
+using root::build::commands::{validateExternalCommand, validateRunArguments, validateNativeArchive};
 using root::build::handles;
 using root::build::error;
 using root::build::queries::{
@@ -42,6 +42,7 @@ using types::{
     ExecutableHandle,
     ExecutableOptions,
     ExternalCommandOptions,
+	NativeArchiveOptions,
     ObjectHandle,
     RunOptions,
     StepHandle,
@@ -52,6 +53,28 @@ using types::{
 };
 
 extend Build {
+	/// Exports an existing producer's archive and its ordered native link
+	/// requirements to packages that consume this package's library.
+	pub fun exportNativeArchive(&mut self, name: &[char], options: NativeArchiveOptions) Error!StepHandle {
+		validateStepHandleValue(self.ownerId, self.steps.len(), options.producer).?;
+		validateNativeArchive(options, self.steps.len()).?;
+		let targetIndex = self.resolveArtifactTarget(options.target, .Step(self.steps.len())).?;
+		self.dependencies.reserve(self.allocator, 1).withBuildContext(Operation::Retain, Subject::Dependencies).?;
+		self.prepareStepSlot(name).?;
+		self.pendingStep = .initSimple(self.steps.len(), .NativeArchive, .{ nativeArchive: .init(targetIndex) }, .Public);
+		self.hasPendingStep = true;
+		if self.pendingStep.initializeName(self.allocator, name) is primary! {
+			_ = self.cleanupPendingStep();
+			return primary!;
+		}
+		if self.pendingStep.payload.nativeArchive.initialize(self.allocator, options, self.steps.len()) is primary! {
+			_ = self.cleanupPendingStep();
+			return primary!;
+		}
+		let result = self.commitPendingStep().?;
+		self.finishStepDependency(result, options.producer)
+	}
+
     pub fun addAggregateStep(&mut self, name: &[char]) Error!StepHandle {
         self.addStepRecord(name, .Aggregate, .{ aggregate: .init() })
     }

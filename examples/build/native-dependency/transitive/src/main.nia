@@ -1,0 +1,13 @@
+using std::process;
+using relay;
+
+pub fun main(init: process::Init) process::ExitCode!() {
+	_ = init;
+	if relay::add(19, 23) != 42 {
+		return process::ExitCode(1)!;
+	}
+	if relay::add(-12, 5) != -7 {
+		return process::ExitCode(2)!;
+	}
+	!()
+}

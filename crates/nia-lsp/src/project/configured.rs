@@ -36,6 +36,19 @@ impl Package {
         for package in plan.packages() {
             let path = match &package.source {
                 PlanPackageSource::Local(path) => root.join(path),
+				PlanPackageSource::ResolvedDependency(graph_root) => {
+					let mut owner: PathBuf = root.to_path_buf();
+					for alias in graph_root.split('/') {
+						let current: nia_package_metadata::PackageManifest = self.manifest_with_edits(&owner, edits)?;
+						let dependency: &nia_package_metadata::PackageDependency = current.dependencies.iter()
+							.find(|dependency| dependency.name == alias)
+							.ok_or_else(|| format!("Build plan uses unknown resolved dependency `{graph_root}`"))?;
+						owner = installed.source_root(&owner, dependency)
+							.map_err(|error| error.to_string())?
+							.ok_or_else(|| format!("Build plan dependency `{graph_root}` is unavailable"))?;
+					}
+					owner
+				}
                 PlanPackageSource::Dependency(alias) => {
                     let dependency = manifest
                         .dependencies

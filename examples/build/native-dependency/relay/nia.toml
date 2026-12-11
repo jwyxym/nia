@@ -1,0 +1,9 @@
+[package]
+name = "native_relay"
+version = "0.1.0"
+
+[library]
+path = "lib/root.nia"
+
+[dependencies]
+bridge = { path = "../bridge" }

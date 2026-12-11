@@ -490,6 +490,14 @@ impl ToolchainLayout {
         &self.artifact_target
     }
 
+	/// Selects an artifact target while retaining this installation and host.
+	/// Dependency build scripts are configured for each consuming artifact target.
+	pub fn with_artifact_target(&self, target: TargetConfig) -> Self {
+		let mut layout: Self = self.clone();
+		layout.artifact_target = target;
+		layout
+	}
+
     /// Returns the bundled LLD executable when the resource tree provides one.
     pub fn bundled_lld(&self) -> Option<&std::path::Path> {
         self.bundled_lld.as_deref()

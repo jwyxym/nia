@@ -454,6 +454,61 @@ pub fun main(init: process::Init) process::ExitCode!() {
 `build/out/app` and `build/out/dist/app` (`build/out/app.exe` on Windows; the
 install path is used as written).
 
+## Exporting Native Libraries from Dependencies
+
+A dependency can build a native static library in its own `build.nia` and
+export the archive to executables that depend on it. Consumers only declare
+an ordinary manifest dependency; they do not need their own build script or
+copied linker flags.
+
+After declaring the command that produces an archive, export it explicitly:
+
+```nia
+let producer = b.addExternalCommandStep("native-build", command).?;
+_ = b.exportNativeArchive("native-export",
+    build::NativeArchiveOptions::init(.init("native/libbridge.a"), producer)
+        .withSystemLibraries(&[build::SystemLibrary::init("m", .Default)])
+).?;
+```
+
+`NativeArchiveOptions` accepts `withTarget`, `withSystemLibraries`,
+`withLibraryPaths`, and `withLinkArguments`. The default target is the
+invocation artifact target, not the host running the build script. Use an
+explicit mapping when a native compiler uses different target names. Library
+search paths and linker arguments are passed as declared; use platform SDK
+paths where necessary, not paths relative to a dependency checkout that may
+move. The archive itself must be a build-rooted path produced by the named
+step or its prerequisites.
+
+Dependency scripts are configured independently and their explicit exports
+and prerequisite steps are merged into the consuming build graph. Unrelated
+default steps, executables, and tests are not automatically executed. Each
+resolved dependency is configured once per consuming target. Runtime
+requirements propagate transitively; development requirements only enter test
+artifacts, and build-only dependencies do not become application link inputs.
+Shared dependencies are deduplicated. Archive order follows the dependency
+graph, placing a dependent archive before archives it requires.
+
+Configuring a script declares actions; the coordinator runs their commands
+only when the selected build step needs them. `--list` and `--dry-run` do not
+run declared native build commands. As with existing build scripts, explicit
+configuration probes can still execute during configuration. Building a
+native dependency executes dependency-supplied programs with your user
+permissions; this mechanism is not an OS sandbox.
+
+For Cargo, pass a `buildOutputDirectory` as `--target-dir`, and export the
+archive inside it. Directory outputs must be created by an uncached command,
+cannot be stdin, and are atomically published after successful completion.
+They are fresh staging directories, so this initial mechanism does not retain
+Cargo incremental files between builds. Commands inherit the environment by
+default; declaring an export does not make arbitrary Cargo/build-script inputs
+safe to cache. Final linking fingerprints archive contents and retains the
+linker's conservative cache policy for system libraries and raw arguments.
+
+The examples under `examples/build/native-dependency/` demonstrate consumers
+without `build.nia`. This feature does not add a `[[native]]` manifest section
+or special-case Cargo, Rust, or SQLite in the language compiler.
+
 ## Running External Commands
 
 `ExternalCommandOptions::search(program)` runs a program found on the `PATH`
@@ -473,7 +528,8 @@ writes:
 | `CommandArgument::literal(text)` | the text | none |
 | `CommandArgument::packageInput(package, path)` | a file path | the file is an input |
 | `CommandArgument::buildInput(buildPath)` | a path under `build/out/` | the file is an input; its producer runs first |
-| `CommandArgument::buildOutput(buildPath)` | a path under `build/out/` | the command must write it |
+| `CommandArgument::buildOutput(buildPath)` | a staged path under `build/out/` | the command must write a regular file |
+| `CommandArgument::buildOutputDirectory(buildPath)` | a staged directory path | the command must create the output directory; only uncached commands support it |
 | `CommandArgument::artifactInput(exe)` | the executable's path | the executable is built first |
 | `CommandArgument::objectInput(object)` | the object output path | the objects are built first |
 | `CommandArgument::staticArchiveInput(archive)` | the archive's path | the archive is built first |

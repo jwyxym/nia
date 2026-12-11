@@ -126,6 +126,10 @@ impl BuildPlan {
                     writer.u8(2);
                     writer.string(name)?;
                 }
+				PlanPackageSource::ResolvedDependency(root) => {
+					writer.u8(3);
+					writer.string(root)?;
+				}
             }
         }
         writer.target(&self.host_target)?;
@@ -174,6 +178,7 @@ impl BuildPlan {
                 source: match reader.u8()? {
                     1 => PlanPackageSource::Local(reader.string()?),
                     2 => PlanPackageSource::Dependency(reader.string()?),
+					3 => PlanPackageSource::ResolvedDependency(reader.string()?),
                     tag => {
                         return Err(PlanCodecError::InvalidTag {
                             kind: "package source",
@@ -503,6 +508,10 @@ impl Writer {
                     self.u8(2);
                     self.logical_path(path)?;
                 }
+				CommandArgument::OutputDirectory(path) => {
+					self.u8(3);
+					self.logical_path(path)?;
+				}
             }
         }
         self.logical_path(working_directory)?;
@@ -563,6 +572,28 @@ impl Writer {
                 self.artifact_key(artifact)?;
                 self.logical_path(destination)?;
             }
+			ActionKind::NativeArchive(archive) => {
+				self.u8(9);
+				self.logical_path(&archive.path)?;
+				self.target(&archive.target)?;
+				self.count(archive.libraries.len())?;
+				for library in &archive.libraries {
+					self.string(&library.name)?;
+					self.u8(match library.mode {
+						SystemLibraryMode::Default => 0,
+						SystemLibraryMode::Static => 1,
+						SystemLibraryMode::Dynamic => 2,
+					});
+				}
+				self.count(archive.library_paths.len())?;
+				for path in &archive.library_paths {
+					self.string(path)?;
+				}
+				self.count(archive.link_args.len())?;
+				for argument in &archive.link_args {
+					self.string(argument)?;
+				}
+			}
             ActionKind::Aggregate => self.u8(4),
             ActionKind::Uncacheable { description } => {
                 self.u8(5);
@@ -1031,6 +1062,7 @@ impl<'a> Reader<'a> {
                 0 => Ok(CommandArgument::Literal(reader.string()?)),
                 1 => Ok(CommandArgument::InputPath(reader.logical_path()?)),
                 2 => Ok(CommandArgument::OutputPath(reader.logical_path()?)),
+				3 => Ok(CommandArgument::OutputDirectory(reader.logical_path()?)),
                 _ => Err(PlanCodecError::InvalidTag {
                     kind: "command argument",
                     tag,
@@ -1082,6 +1114,27 @@ impl<'a> Reader<'a> {
             2 => ActionKind::ExternalCommand(self.command_action()?),
             7 => ActionKind::TestExecutable(self.command_action()?),
             8 => ActionKind::RunExecutable(self.command_action()?),
+			9 => ActionKind::NativeArchive(NativeArchive {
+				path: self.logical_path()?,
+				target: self.target()?,
+				libraries: self.list(|reader| {
+					let name: String = reader.string()?;
+					let offset: usize = reader.offset;
+					let mode: SystemLibraryMode = match reader.u8()? {
+						0 => SystemLibraryMode::Default,
+						1 => SystemLibraryMode::Static,
+						2 => SystemLibraryMode::Dynamic,
+						tag => return Err(PlanCodecError::InvalidTag {
+							kind: "system library mode",
+							tag,
+							offset,
+						}),
+					};
+					Ok(SystemLibrary { name, mode })
+				})?,
+				library_paths: self.list(Reader::string)?,
+				link_args: self.list(Reader::string)?,
+			}),
             3 => {
                 let output = self.logical_path()?;
                 ActionKind::GeneratedFile {
@@ -1250,6 +1303,10 @@ mod tests {
                     writer.u8(2);
                     writer.string(name).unwrap();
                 }
+				PlanPackageSource::ResolvedDependency(root) => {
+					writer.u8(3);
+					writer.string(root).unwrap();
+				}
             }
         }
         writer.target(&draft.host_target).unwrap();

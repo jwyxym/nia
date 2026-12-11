@@ -1,0 +1,2 @@
+// Nia's `extern fun` uses the C ABI; the implementation lives in bridge.rs.
+pub extern fun native_bridge_add(left: i32, right: i32) i32;

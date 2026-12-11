@@ -78,6 +78,22 @@ pub(crate) fn canonicalize_actions(
     // per distinct target and CPU level.
     for action in actions {
         match &mut action.kind {
+			ActionKind::NativeArchive(archive) => {
+				if !matches!(archive.path.root(), LogicalPathRoot::Build) || archive.path.is_empty() {
+					return Err(PlanError::InvalidOutput {
+						action: action.key.clone(),
+						path: archive.path.clone(),
+					});
+				}
+				if archive.libraries.iter().any(|library| library.name.is_empty() || library.name.contains('\0'))
+					|| archive.library_paths.iter().chain(&archive.link_args).any(|value| value.contains('\0'))
+				{
+					return Err(PlanError::InvalidCommand {
+						action: action.key.clone(),
+						reason: "native archive link metadata contains an empty library name or NUL",
+					});
+				}
+			}
             ActionKind::TestExecutable(CommandAction { cache_policy, .. })
                 if !matches!(
                     cache_policy,
@@ -317,14 +333,29 @@ pub(crate) fn canonicalize_actions(
                 inputs.dedup();
                 outputs.dedup();
                 for argument in arguments.iter() {
-                    let (path, declared, reason) = match argument {
+					if let CommandArgument::OutputDirectory(path) = argument {
+						if *cache_policy != CommandCachePolicy::Uncacheable {
+							return Err(PlanError::InvalidCommand {
+								action: action.key.clone(),
+								reason: "output directories require an uncacheable command",
+							});
+						}
+						if arguments.iter().any(|other| matches!(other, CommandArgument::OutputPath(file) if file == path)) {
+							return Err(PlanError::InvalidCommand {
+								action: action.key.clone(),
+								reason: "one output cannot be both a file and a directory",
+							});
+						}
+					}
+                    let (path, declared, reason): (&LogicalPath, &[LogicalPath], &str) = match argument {
                         CommandArgument::Literal(_) => continue,
                         CommandArgument::InputPath(path) => (
                             path,
                             inputs.as_slice(),
                             "input argument path is not declared as an input",
                         ),
-                        CommandArgument::OutputPath(path) => (
+                        CommandArgument::OutputPath(path)
+						| CommandArgument::OutputDirectory(path) => (
                             path,
                             outputs.as_slice(),
                             "output argument path is not declared as an output",
@@ -356,7 +387,7 @@ pub(crate) fn canonicalize_actions(
                 }
                 if outputs.iter().any(|output| {
                     !arguments.iter().any(
-                        |argument| matches!(argument, CommandArgument::OutputPath(path) if path == output),
+                        |argument| matches!(argument, CommandArgument::OutputPath(path) | CommandArgument::OutputDirectory(path) if path == output),
                     )
                 }) {
                     return Err(PlanError::InvalidCommand {

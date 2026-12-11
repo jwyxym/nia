@@ -8,6 +8,8 @@ using root::mem;
 using root::string;
 using root::error::CleanupAccumulator;
 using root::build::commands;
+using root::build::records_cleanup::releaseOwnedValues;
+using root::slice;
 using root::build::error;
 using root::build::types;
 using root::build::paths;
@@ -24,6 +26,11 @@ using types::{
     InstallStaticArchiveStep,
     ModuleHandle,
     ModuleStep,
+	NativeArchiveOptions,
+	NativeArchiveStep,
+	StepHandle,
+	SystemLibrary,
+	TargetView,
     ObjectHandle,
     ObjectStep,
     RunExecutableStep,
@@ -36,6 +43,74 @@ using types::{
     StepPayload,
     UncacheableStep,
 };
+
+extend NativeArchiveOptions {
+	pub fun init(path: BuildPathView, producer: StepHandle) NativeArchiveOptions {
+		.{ path, producer, target: null, systemLibraries: null, libraryPaths: null, linkArguments: null }
+	}
+
+	pub fun withTarget(self, target: TargetView) NativeArchiveOptions {
+		.{ path: self.path, producer: self.producer, target: ?target, systemLibraries: self.systemLibraries, libraryPaths: self.libraryPaths, linkArguments: self.linkArguments }
+	}
+
+	pub fun withSystemLibraries(self, libraries: &[SystemLibrary]) NativeArchiveOptions {
+		.{ path: self.path, producer: self.producer, target: self.target, systemLibraries: ?libraries, libraryPaths: self.libraryPaths, linkArguments: self.linkArguments }
+	}
+
+	pub fun withLibraryPaths(self, paths: &[&[char]]) NativeArchiveOptions {
+		.{ path: self.path, producer: self.producer, target: self.target, systemLibraries: self.systemLibraries, libraryPaths: ?paths, linkArguments: self.linkArguments }
+	}
+
+	pub fun withLinkArguments(self, arguments: &[&[char]]) NativeArchiveOptions {
+		.{ path: self.path, producer: self.producer, target: self.target, systemLibraries: self.systemLibraries, libraryPaths: self.libraryPaths, linkArguments: ?arguments }
+	}
+}
+
+extend NativeArchiveStep {
+	pub(root) fun init(targetIndex: usize) NativeArchiveStep {
+		.{ path: .init(), targetIndex, systemLibraries: .init(), libraryPaths: .init(), linkArguments: .init() }
+	}
+
+	pub(root) fun initialize(&mut self, allocator: &mut mem::Allocator, options: NativeArchiveOptions, index: usize) Error!() {
+		self.path = string::String::fromSlice(allocator, options.path.text()).withBuildContext(.Retain, .Step(index)).?;
+		if options.systemLibraries is ?libraries {
+			self.systemLibraries.reserve(allocator, libraries.len()).withBuildContext(.Retain, .Step(index)).?;
+			for &library in libraries.iter() {
+				// Publish the empty owner first so every partial allocation remains
+				// reachable through pendingStep when retaining a later field fails.
+				self.systemLibraries.appendAssumeCapacity(.{ name: .init(), mode: library.mode });
+				let libraryIndex = self.systemLibraries.len() - 1;
+				self.systemLibraries.asMutSlice()[libraryIndex].name = string::String::fromSlice(allocator, library.name).withBuildContext(.Retain, .Step(index)).?;
+			}
+		}
+		if options.libraryPaths is ?paths {
+			self.libraryPaths.reserve(allocator, paths.len()).withBuildContext(.Retain, .Step(index)).?;
+			for &path in paths.iter() {
+				self.libraryPaths.appendAssumeCapacity(.init());
+				let pathIndex = self.libraryPaths.len() - 1;
+				self.libraryPaths.asMutSlice()[pathIndex] = string::String::fromSlice(allocator, path).withBuildContext(.Retain, .Step(index)).?;
+			}
+		}
+		if options.linkArguments is ?arguments {
+			self.linkArguments.reserve(allocator, arguments.len()).withBuildContext(.Retain, .Step(index)).?;
+			for &argument in arguments.iter() {
+				self.linkArguments.appendAssumeCapacity(.init());
+				let argumentIndex = self.linkArguments.len() - 1;
+				self.linkArguments.asMutSlice()[argumentIndex] = string::String::fromSlice(allocator, argument).withBuildContext(.Retain, .Step(index)).?;
+			}
+		}
+		!()
+	}
+
+	pub(root) fun deinit(&mut self, allocator: &mut mem::Allocator, index: usize) Error!() {
+		let mut cleanup: CleanupAccumulator[Error] = .init();
+		cleanup.attempt(releaseOwnedValues(allocator, &mut self.linkArguments, .Step(index)));
+		cleanup.attempt(releaseOwnedValues(allocator, &mut self.libraryPaths, .Step(index)));
+		cleanup.attempt(releaseOwnedValues(allocator, &mut self.systemLibraries, .Step(index)));
+		cleanup.attempt(self.path.deinit(allocator).withBuildContext(.Release, .Step(index)));
+		cleanup.finish()
+	}
+}
 
 extend AggregateStep {
     pub(root) fun init() AggregateStep {
@@ -304,6 +379,9 @@ extend Step {
     pub(root) fun deinit(&mut self, allocator: &mut mem::Allocator) Error!() {
         let mut cleanup: CleanupAccumulator[Error] = .init();
         match self.kind {
+			.NativeArchive => {
+				cleanup.attempt(self.payload.nativeArchive.deinit(allocator, self.index));
+			},
             .Uncacheable => {
                 cleanup.attempt(self.payload.uncacheable.deinit(allocator, self.index));
             },

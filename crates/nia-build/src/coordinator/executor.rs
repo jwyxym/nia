@@ -24,7 +24,7 @@ use std::os::unix::fs::OpenOptionsExt as _;
 fn package_source_display_path(source: &PlanPackageSource, path: &str) -> String {
     let root = match source {
         PlanPackageSource::Local(root) => root,
-        PlanPackageSource::Dependency(alias) => alias,
+        PlanPackageSource::Dependency(alias) | PlanPackageSource::ResolvedDependency(alias) => alias,
     };
     match (root.is_empty(), path.is_empty()) {
         (true, _) => path.to_owned(),
@@ -194,7 +194,7 @@ impl DriverActionExecutor {
             )));
         }
         let result = match &action.kind {
-            ActionKind::Aggregate => Ok(()),
+            ActionKind::Aggregate | ActionKind::NativeArchive(_) => Ok(()),
             ActionKind::CompilerCheck {
                 module,
                 target,
@@ -579,15 +579,24 @@ impl DriverActionExecutor {
                 ),
             );
         }
-        let mut staged = if resolved_outputs.is_empty() {
-            None
-        } else {
-            Some(prepare_staged_outputs(
-                action,
-                &self.invocation.build_dir,
-                &resolved_outputs,
-            )?)
-        };
+		let typed_outputs: Vec<ResolvedTransactionOutput<'_>> = resolved_outputs
+			.iter()
+			.map(|(logical, destination)| ResolvedTransactionOutput {
+				logical,
+				destination: destination.clone(),
+				kind: if arguments.iter().any(|argument| matches!(argument,
+					CommandArgument::OutputDirectory(path) if path == *logical)) {
+					TransactionOutputKind::Directory
+				} else {
+					TransactionOutputKind::File
+				},
+			})
+			.collect();
+		let mut staged: Option<StagedOutputTransaction> = if typed_outputs.is_empty() {
+			None
+		} else {
+			Some(prepare_typed_staged_outputs(action, &self.invocation.build_dir, &typed_outputs)?)
+		};
         let mut input_argument_indices = Vec::new();
         let resolved_arguments = arguments
             .iter()
@@ -607,7 +616,7 @@ impl DriverActionExecutor {
                         })?;
                     path_text(action, resolved)
                 }
-                CommandArgument::OutputPath(path) => {
+                CommandArgument::OutputPath(path) | CommandArgument::OutputDirectory(path) => {
                     let Some(index) = resolved_outputs
                         .iter()
                         .position(|(output, _)| *output == path)
@@ -945,11 +954,26 @@ impl DriverActionExecutor {
         let driver = self.driver(action, target, &artifact.configuration)?;
         let cpu_identity = self.cpu_identity(action, driver)?;
         let source_packages = request.source_packages.fingerprint();
-        let mut cache_link_inputs = Vec::with_capacity(static_archives.len());
-        let mut linker_inputs = Vec::with_capacity(static_archives.len());
-        for archive_key in static_archives {
-            let archive = self.artifact(action, archive_key)?;
-            let path = self.resolve_path(action, &archive.output)?;
+		let native_archives: Vec<&nia_build_plan::NativeArchive> = self.plan.native_archives_for_action(&action.key);
+		// A native producer is deliberately uncacheable and may replace these
+		// bytes. Dry-run must neither open missing outputs nor predict a stale hit.
+		if self.dry_run && !native_archives.is_empty() {
+			return Ok(Some(ActionCacheOutcome::Miss(ActionCacheMissReason::Uncacheable)));
+		}
+		let mut archive_paths: Vec<(ArtifactKey, PathBuf)> = Vec::new();
+		for archive_key in static_archives {
+			let archive: &PlanArtifact = self.artifact(action, archive_key)?;
+			archive_paths.push((archive_key.clone(), self.resolve_path(action, &archive.output)?));
+		}
+		for (index, archive) in native_archives.iter().enumerate() {
+			let key: ArtifactKey = ArtifactKey::new(action.key.package().clone(), format!("native-link-{index}"))
+				.expect("generated native link identity is valid");
+			archive_paths.push((key, self.resolve_path(action, &archive.path)?));
+		}
+		let mut cache_link_inputs: Vec<CompilerEmitCacheLinkInput> = Vec::with_capacity(archive_paths.len());
+		let mut linker_inputs: Vec<StaticArchiveLinkInput> = Vec::with_capacity(archive_paths.len());
+		for (archive_key, path) in &archive_paths {
+			let path: PathBuf = path.clone();
             let mut options = fs::OpenOptions::new();
             options.read(true);
             #[cfg(unix)]
@@ -1014,8 +1038,25 @@ impl DriverActionExecutor {
             cache_link_inputs.push(cache_input);
             linker_inputs.push(linker_input);
         }
-        let link_options = artifact_link_options(&artifact.configuration, *target)
-            .with_static_archives(linker_inputs);
+		let mut link_options: LinkOptions = artifact_link_options(&artifact.configuration, *target)
+			.with_static_archives(linker_inputs);
+		let mut native_arguments: Vec<String> = Vec::new();
+		for archive in &native_archives {
+			for path in &archive.library_paths {
+				link_options = link_options.add_library_path(path.clone());
+			}
+			for library in &archive.libraries {
+				link_options = match library.mode {
+					SystemLibraryMode::Default => link_options.add_library(library.name.clone()),
+					SystemLibraryMode::Static => link_options.add_static_library(library.name.clone()),
+					SystemLibraryMode::Dynamic => link_options.add_dynamic_library(library.name.clone()),
+				};
+			}
+			native_arguments.extend(archive.link_args.iter().cloned());
+		}
+		if !native_arguments.is_empty() {
+			link_options = link_options.with_raw_args(native_arguments);
+		}
         let link_time_optimization =
             artifact_lto_policy(artifact.configuration.lto, module.optimization);
         // Lookup may use the precheck closure; publication must bind the
@@ -1690,26 +1731,13 @@ impl DriverActionExecutor {
                     .packages()
                     .iter()
                     .find(|candidate| &candidate.key == package);
-                let logical_root = package_plan
-                    .filter(|candidate| {
-                        matches!(candidate.source, PlanPackageSource::Dependency(_))
-                    })
-                    .and_then(|candidate| crate::package_source_root(&self.invocation, candidate))
-                    .and_then(|package_root| {
-                        let package_root = package_root.canonicalize().ok()?;
-                        self.invocation
-                            .package_graph_report
-                            .declared
-                            .iter()
-                            .find(|edge| {
-                                edge.source_root
-                                    .as_ref()
-                                    .and_then(|root| root.canonicalize().ok())
-                                    .is_some_and(|root| root == package_root)
-                            })
-                            .and_then(|edge| edge.resolved_root.as_deref())
-                    })
-                    .unwrap_or(package.as_str());
+				let logical_root: &str = package_plan.and_then(|candidate| match &candidate.source {
+					PlanPackageSource::ResolvedDependency(root) => Some(root.as_str()),
+					PlanPackageSource::Dependency(alias) => self.invocation.package_graph_report.declared.iter()
+						.find(|edge| edge.owner_root.is_empty() && edge.dependency.name == *alias)
+						.and_then(|edge| edge.resolved_root.as_deref()),
+					PlanPackageSource::Local(_) => None,
+				}).unwrap_or(package.as_str());
                 let identity = format!("build-package:{logical_root}:/{protocol_path}");
                 let display_path = package_plan.map_or_else(
                     || protocol_path.clone(),
@@ -1982,6 +2010,10 @@ fn append_test_suite_action_identity(
                 encoded.push(2);
                 append_test_suite_path(encoded, path);
             }
+			CommandArgument::OutputDirectory(path) => {
+				encoded.push(3);
+				append_test_suite_path(encoded, path);
+			}
         }
     }
     append_test_suite_bytes(encoded, &(command.outputs.len() as u64).to_le_bytes());

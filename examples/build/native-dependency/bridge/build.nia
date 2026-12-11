@@ -1,0 +1,42 @@
+using std::build;
+using std::slice;
+
+pub fun build(b: &mut build::Build) build::Error!() {
+	// rustc uses its installed host default: never label host code as cross code.
+	if not b.artifactTarget().equals(b.hostTarget()) {
+		return .Invalid { operation: .Validate, subject: .Targets }!;
+	}
+	let archivePath = if b.hostTarget().os().equals(&"windows") {
+		build::BuildPathView::init(&"native-bridge.lib")
+	} else {
+		build::BuildPathView::init(&"native-bridge.a")
+	};
+	let arguments = [
+		build::CommandArgument::literal(&"--crate-name"),
+		build::CommandArgument::literal(&"native_bridge"),
+		build::CommandArgument::literal(&"--crate-type"),
+		build::CommandArgument::literal(&"staticlib"),
+		build::CommandArgument::literal(&"--edition"),
+		build::CommandArgument::literal(&"2021"),
+		build::CommandArgument::literal(&"-C"),
+		build::CommandArgument::literal(&"panic=abort"),
+		build::CommandArgument::literal(&"-C"),
+		build::CommandArgument::literal(&"opt-level=3"),
+		build::CommandArgument::packageInput(b.rootPackage(), .init(&"bridge.rs")),
+		build::CommandArgument::literal(&"-o"),
+		// A File output, not a directory and not a Cargo target directory.
+		build::CommandArgument::buildOutput(archivePath),
+	];
+	let producer = b.addExternalCommandStep(
+		&"compile-native-bridge",
+		build::ExternalCommandOptions::search(&"rustc")
+			.withArguments(&arguments[..]),
+	).?;
+	let archive = b.exportNativeArchive(
+		&"native-bridge",
+		build::NativeArchiveOptions::init(archivePath, producer)
+			.withTarget(b.artifactTarget()),
+	).?;
+	b.setDefaultStep(archive).?;
+	!()
+}

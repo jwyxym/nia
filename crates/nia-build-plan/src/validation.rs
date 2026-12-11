@@ -37,6 +37,13 @@ pub(super) fn canonicalize_packages(
             if is_root {
                 return Err(invalid(PackageRootError::RootPackageMustBeEmpty));
             }
+			if let PlanPackageSource::ResolvedDependency(root) = &package.source {
+				LogicalPath::new(LogicalPathRoot::Build, root)
+					.map_err(|error| invalid(PackageRootError::InvalidPath(error)))?;
+				if root.is_empty() {
+					return Err(invalid(PackageRootError::ExternalPackageMustBeNonempty));
+				}
+			}
             if let PlanPackageSource::Dependency(name) = &package.source {
                 validate_stable_name(name)
                     .map_err(|_| invalid(PackageRootError::ExternalPackageMustBeNonempty))?;
@@ -121,6 +128,7 @@ pub(super) fn validate_package_references(draft: &BuildPlanDraft) -> Result<(), 
                 require(artifact.package())?;
                 validate_path_package(destination, &require)?;
             }
+			ActionKind::NativeArchive(archive) => validate_path_package(&archive.path, &require)?,
             ActionKind::Aggregate | ActionKind::Uncacheable { .. } => {}
         }
     }

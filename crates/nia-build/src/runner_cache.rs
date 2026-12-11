@@ -339,6 +339,9 @@ pub(super) fn cache_key(
     hash_field(&mut hasher, b"runner-source", runner.source.as_bytes());
     if invocation.build_script.is_file() {
         hash_file(&mut hasher, &invocation.build_script, runner)?;
+		// Scripts may import package-local helper modules. A single entry-file
+		// hash is insufficient when a dependency is configured in isolation.
+		hash_field(&mut hasher, b"script-package-sources", &invocation.package_source_fingerprint);
     } else {
         hash_field(&mut hasher, b"build-script", b"absent");
     }

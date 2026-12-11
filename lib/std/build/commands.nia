@@ -28,6 +28,7 @@ using types::{
     ExternalCommandOptions,
     ExternalCommandStep,
     ObjectHandle,
+	NativeArchiveOptions,
     OwnedCommandArgument,
     OwnedCommandEnvironmentInput,
     PackageHandle,
@@ -53,6 +54,12 @@ extend CommandArgument {
         .{ kind: .BuildOutput, payload: .{ value: path.text() }, package: .init(0, 0) }
     }
 
+	/// Declares a directory output. Directory-producing commands must remain
+	/// Uncacheable; the runner creates this directory rather than only its parent.
+	pub fun buildOutputDirectory(path: BuildPathView) CommandArgument {
+		.{ kind: .BuildOutputDirectory, payload: .{ value: path.text() }, package: .init(0, 0) }
+	}
+
     pub fun artifactInput(artifact: ExecutableHandle) CommandArgument {
         .{ kind: .ArtifactInput, payload: .{ artifact }, package: .init(0, 0) }
     }
@@ -64,6 +71,38 @@ extend CommandArgument {
     pub fun staticArchiveInput(staticArchive: StaticArchiveHandle) CommandArgument {
         .{ kind: .StaticArchiveInput, payload: .{ staticArchive }, package: .init(0, 0) }
     }
+}
+
+pub(root) fun validateNativeArchive(options: NativeArchiveOptions, index: usize) Error!() {
+	if not options.path.isValid() {
+		return invalidStep(index);
+	}
+	if options.systemLibraries is ?libraries {
+		for &library in libraries.iter() {
+			if library.name.len() == 0 or runArgumentContainsNul(library.name) {
+				return invalidStep(index);
+			}
+			match library.mode {
+				.Default, .Static, .Dynamic => {},
+				_ => return invalidStep(index),
+			}
+		}
+	}
+	if options.libraryPaths is ?paths {
+		for &path in paths.iter() {
+			if path.len() == 0 or runArgumentContainsNul(path) {
+				return invalidStep(index);
+			}
+		}
+	}
+	if options.linkArguments is ?arguments {
+		for &argument in arguments.iter() {
+			if runArgumentContainsNul(argument) {
+				return invalidStep(index);
+			}
+		}
+	}
+	!()
 }
 
 pub(root) fun validateRunArguments(arguments: ?&[&[char]], index: usize) Error!() {
@@ -154,7 +193,14 @@ pub(root) fun validateExternalCommand(options: ExternalCommandOptions, index: us
             {
                 return invalidStep(index);
             }
-            if argument.kind == CommandArgumentKind::BuildOutput {
+			if argument.kind == CommandArgumentKind::BuildOutputDirectory
+				and options.cachePolicy != CommandCachePolicy::Uncacheable
+			{
+				return invalidStep(index);
+			}
+			if argument.kind == CommandArgumentKind::BuildOutput
+				or argument.kind == CommandArgumentKind::BuildOutputDirectory
+			{
                 if not isValidBuildPath(value) {
                     return invalidStep(index);
                 }
@@ -170,6 +216,7 @@ pub(root) fun validateExternalCommand(options: ExternalCommandOptions, index: us
     if options.stdin is ?stdin {
         if stdin.kind == CommandArgumentKind::Literal
             or stdin.kind == CommandArgumentKind::BuildOutput
+			or stdin.kind == CommandArgumentKind::BuildOutputDirectory
         {
             return invalidStep(index);
         }

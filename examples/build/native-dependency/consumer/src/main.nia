@@ -1,0 +1,13 @@
+using std::process;
+using bridge;
+
+pub fun main(init: process::Init) process::ExitCode!() {
+	_ = init;
+	if bridge::native_bridge_add(20, 22) != 42 {
+		return process::ExitCode(1)!;
+	}
+	if bridge::native_bridge_add(-12, 5) != -7 {
+		return process::ExitCode(2)!;
+	}
+	!()
+}

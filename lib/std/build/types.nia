@@ -22,6 +22,7 @@ pub enum StepKind: i32 {
     Uncacheable = 6,
     ExternalCommand = 7,
     CheckModule = 13,
+	NativeArchive = 14,
     _
 }
 
@@ -240,6 +241,25 @@ pub struct InstallStaticArchiveStep {
     destination: string::String,
 }
 
+/// An exported native archive is produced by an existing build step. Options
+/// borrow caller data; the export step retains its complete link configuration.
+pub struct NativeArchiveOptions {
+	path: BuildPathView,
+	producer: StepHandle,
+	target: ?TargetView,
+	systemLibraries: ?&[SystemLibrary],
+	libraryPaths: ?&[&[char]],
+	linkArguments: ?&[&[char]],
+}
+
+pub struct NativeArchiveStep {
+	path: string::String,
+	targetIndex: usize,
+	systemLibraries: collections::ArrayList[OwnedSystemLibrary],
+	libraryPaths: collections::ArrayList[string::String],
+	linkArguments: collections::ArrayList[string::String],
+}
+
 pub enum CommandArgumentKind: i32 {
     Literal = 1,
     PackageInput = 2,
@@ -248,6 +268,7 @@ pub enum CommandArgumentKind: i32 {
     ArtifactInput = 5,
     ObjectInput = 6,
     StaticArchiveInput = 7,
+	BuildOutputDirectory = 8,
     _
 }
 
@@ -348,6 +369,7 @@ pub union StepPayload {
     installExecutable: InstallExecutableStep,
     installStaticArchive: InstallStaticArchiveStep,
     externalCommand: ExternalCommandStep,
+	nativeArchive: NativeArchiveStep,
     uncacheable: UncacheableStep,
 }
 

@@ -1,0 +1,10 @@
+[package]
+name = "native_transitive"
+version = "0.1.0"
+
+[[executable]]
+name = "consumer"
+path = "src/main.nia"
+
+[dependencies]
+relay = { path = "../relay" }

@@ -87,6 +87,7 @@ pub using types::{
     ObjectOptions,
     StaticArchiveHandle,
     StaticArchiveOptions,
+	NativeArchiveOptions,
     ModuleHandle,
     ModuleImport,
     ModuleOptions,

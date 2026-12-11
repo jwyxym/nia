@@ -1443,6 +1443,10 @@ fn command_identity(command: &CommandAction) -> Vec<u8> {
                 encoded.push(2);
                 write_bytes(&mut encoded, &logical_path_identity(path));
             }
+			CommandArgument::OutputDirectory(path) => {
+				encoded.push(3);
+				write_bytes(&mut encoded, &logical_path_identity(path));
+			}
         }
     }
     encoded

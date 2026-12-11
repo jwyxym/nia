@@ -351,6 +351,10 @@ pub(super) fn package_roots_identity<'a>(
                 encoded.push(2);
                 write_text(&mut encoded, name);
             }
+			crate::PlanPackageSource::ResolvedDependency(root) => {
+				encoded.push(3);
+				write_text(&mut encoded, root);
+			}
         }
     }
     Some(encoded)

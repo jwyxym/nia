@@ -241,23 +241,15 @@ pub(crate) fn validate_generated_source_dependencies(
             steps.entry(&step.action).or_default().push(step);
             steps
         });
-    let mut producers = BTreeMap::<&LogicalPath, &ActionKey>::new();
-    for action in &draft.actions {
-        match &action.kind {
-            ActionKind::GeneratedFile { output, .. } => {
-                producers.insert(output, &action.key);
-            }
-            ActionKind::ExternalCommand(command)
-            | ActionKind::RunExecutable(command)
-            | ActionKind::TestExecutable(command) => {
-                let CommandAction { outputs, .. } = command;
-                for output in outputs {
-                    producers.insert(output, &action.key);
-                }
-            }
-            _ => {}
-        }
-    }
+	let output_artifacts: BTreeMap<&ArtifactKey, &PlanArtifact> = draft.artifacts.iter().map(|artifact| (&artifact.key, artifact)).collect();
+	let mut producers: Vec<(ActionOutput<'_>, &ActionKey)> = Vec::new();
+	for action in &draft.actions {
+		if matches!(&action.kind, ActionKind::GeneratedFile { .. } | ActionKind::ExternalCommand(_) | ActionKind::RunExecutable(_) | ActionKind::TestExecutable(_)) {
+			for output in action_outputs(action, &output_artifacts)? {
+				producers.push((output, &action.key));
+			}
+		}
+	}
     let step_by_key: BTreeMap<_, _> = draft.steps.iter().map(|step| (&step.key, step)).collect();
 
     for action in &draft.actions {
@@ -284,7 +276,9 @@ pub(crate) fn validate_generated_source_dependencies(
             if !matches!(module_path.root(), LogicalPathRoot::Build) {
                 continue;
             }
-            let Some(producer) = producers.get(module_path).copied() else {
+			let Some(producer) = producers.iter()
+				.find(|(output, _)| output.produces(module_path, BuildPathRequirement::File))
+				.map(|(_, producer)| *producer) else {
                 return Err(PlanError::MissingGeneratedSourceProducer {
                     action: Box::new(action.key.clone()),
                     module: Box::new((*module_key).clone()),
@@ -360,6 +354,122 @@ pub(crate) fn validate_output_ownership(
     Ok(())
 }
 
+/// Collects exports in stable consumer-before-dependency topological order.
+/// DFS discovery order breaks ties without emitting shared libraries too early.
+pub(crate) fn native_archives_for_step<'a>(
+	step: &PlanStep,
+	steps: &[PlanStep],
+	actions: &'a [PlanAction],
+) -> Vec<&'a NativeArchive> {
+	let step_by_key: BTreeMap<&StepKey, &PlanStep> = steps.iter().map(|step| (&step.key, step)).collect();
+	let action_by_key: BTreeMap<&ActionKey, &ActionKind> = actions.iter().map(|action| (&action.key, &action.kind)).collect();
+	let mut pending: Vec<&StepKey> = step.dependencies.iter().rev().collect();
+	let mut ranks: BTreeMap<&StepKey, usize> = BTreeMap::new();
+	let mut incoming: BTreeMap<&StepKey, usize> = BTreeMap::new();
+	while let Some(key) = pending.pop() {
+		if ranks.contains_key(key) {
+			continue;
+		}
+		let dependency: &PlanStep = step_by_key[key];
+		ranks.insert(key, ranks.len());
+		incoming.entry(key).or_default();
+		for prerequisite in &dependency.dependencies {
+			*incoming.entry(prerequisite).or_default() += 1;
+		}
+		pending.extend(dependency.dependencies.iter().rev());
+	}
+	let mut ready: BTreeSet<(usize, &StepKey)> = incoming.iter()
+		.filter(|(_, count)| **count == 0)
+		.map(|(key, _)| (ranks[key], *key))
+		.collect();
+	let mut seen: BTreeSet<&NativeArchive> = BTreeSet::new();
+	let mut archives: Vec<&NativeArchive> = Vec::new();
+	while let Some((_, key)) = ready.pop_first() {
+		let dependency: &PlanStep = step_by_key[key];
+		if let ActionKind::NativeArchive(archive) = action_by_key[&dependency.action] {
+			if seen.insert(archive) {
+				archives.push(archive);
+			}
+		}
+		for prerequisite in &dependency.dependencies {
+			let count: &mut usize = incoming.get_mut(prerequisite).expect("validated ancestor step");
+			*count -= 1;
+			if *count == 0 {
+				ready.insert((ranks[prerequisite], prerequisite));
+			}
+		}
+	}
+	archives
+}
+
+pub(crate) fn validate_native_archives(draft: &BuildPlanDraft) -> Result<(), PlanError> {
+	let artifacts: BTreeMap<&ArtifactKey, &PlanArtifact> = draft.artifacts.iter().map(|artifact| (&artifact.key, artifact)).collect();
+	let step_by_key: BTreeMap<&StepKey, &PlanStep> = draft.steps.iter().map(|step| (&step.key, step)).collect();
+	let mut exported_paths: BTreeMap<&LogicalPath, &NativeArchive> = BTreeMap::new();
+	let mut producers: Vec<(ActionOutput<'_>, &ActionKey)> = Vec::new();
+	for action in &draft.actions {
+		if let ActionKind::NativeArchive(archive) = &action.kind {
+			if exported_paths.insert(&archive.path, archive).is_some_and(|previous| previous != archive) {
+				return Err(PlanError::InvalidCommand {
+					action: action.key.clone(),
+					reason: "native archive exports for one path must have identical metadata",
+				});
+			}
+		}
+		if matches!(&action.kind, ActionKind::ExternalCommand(_) | ActionKind::GeneratedFile { .. }) {
+			for output in action_outputs(action, &artifacts)? {
+				producers.push((output, &action.key));
+			}
+		}
+	}
+	for action in &draft.actions {
+		let mut previous: Option<Vec<&NativeArchive>> = None;
+		for step in draft.steps.iter().filter(|step| step.action == action.key) {
+			if let ActionKind::NativeArchive(archive) = &action.kind {
+				let closure: BTreeSet<ActionKey> = dependency_action_closure(step, &step_by_key)?;
+				if !producers.iter().any(|(output, producer)| {
+					closure.contains(*producer)
+						&& output.produces(&archive.path, BuildPathRequirement::Any)
+						&& !(output.is_directory && output.path == &archive.path)
+				}) {
+					return Err(PlanError::InvalidCommand {
+						action: action.key.clone(),
+						reason: "native archive export has no real producer in its step ancestor closure",
+					});
+				}
+			}
+			let exports: Vec<&NativeArchive> = native_archives_for_step(step, &draft.steps, &draft.actions);
+			if let ActionKind::CompilerEmit { artifact, target, configuration, .. } = &action.kind {
+				if artifacts.get(artifact).is_some_and(|artifact| artifact.kind == PlanArtifactKind::Executable) {
+					if exports.iter().any(|archive| archive.target != *target) {
+						return Err(PlanError::InvalidArtifactUse {
+							action: action.key.clone(),
+							artifact: artifact.clone(),
+							reason: "native archive target must match its executable consumer",
+						});
+					}
+					if configuration.linkage == ArtifactLinkage::Static
+						&& exports.iter().any(|archive| archive.libraries.iter().any(|library| library.mode == SystemLibraryMode::Dynamic)) {
+						return Err(PlanError::InvalidArtifactUse {
+							action: action.key.clone(),
+							artifact: artifact.clone(),
+							reason: "dynamic native system libraries require dynamic linkage",
+						});
+					}
+				}
+			}
+			if previous.as_ref().is_some_and(|previous| previous != &exports) {
+				return Err(PlanError::InvalidCommand {
+					action: action.key.clone(),
+					reason: "steps sharing an action must expose identical ordered native archive dependencies",
+				});
+			}
+			previous = Some(exports);
+		}
+	}
+	Ok(())
+}
+
 #[derive(Clone, Copy)]
 struct ActionOutput<'a> {
     path: &'a LogicalPath,
@@ -382,7 +492,10 @@ impl ActionOutput<'_> {
                         && self.path.root() == input.root()
                         && input.components().starts_with(self.path.components()))
             }
-            BuildPathRequirement::File => self.path == input && !self.is_directory,
+			BuildPathRequirement::File => (self.path == input && !self.is_directory)
+				|| (self.is_directory && self.path.root() == input.root()
+					&& input.components().len() > self.path.components().len()
+					&& input.components().starts_with(self.path.components())),
             // A descendant of a directory output is not necessarily itself a
             // directory. Only the declared directory root has a known type.
             BuildPathRequirement::Directory => self.path == input && self.is_directory,
@@ -407,13 +520,13 @@ fn action_outputs<'a>(
                 is_directory: emitted.kind == PlanArtifactKind::ObjectSet,
             }])
         }
-        ActionKind::ExternalCommand(CommandAction { outputs, .. })
-        | ActionKind::RunExecutable(CommandAction { outputs, .. })
-        | ActionKind::TestExecutable(CommandAction { outputs, .. }) => Ok(outputs
+        ActionKind::ExternalCommand(CommandAction { outputs, arguments, .. })
+        | ActionKind::RunExecutable(CommandAction { outputs, arguments, .. })
+        | ActionKind::TestExecutable(CommandAction { outputs, arguments, .. }) => Ok(outputs
             .iter()
             .map(|path| ActionOutput {
                 path,
-                is_directory: false,
+				is_directory: arguments.iter().any(|argument| matches!(argument, CommandArgument::OutputDirectory(directory) if directory == path)),
             })
             .collect()),
         ActionKind::GeneratedFile { output, .. } => Ok(vec![ActionOutput {

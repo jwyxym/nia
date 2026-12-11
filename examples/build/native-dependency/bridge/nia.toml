@@ -1,0 +1,6 @@
+[package]
+name = "native_bridge"
+version = "0.1.0"
+
+[library]
+path = "lib/root.nia"

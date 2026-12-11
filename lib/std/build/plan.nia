@@ -495,6 +495,31 @@ extend PlanEncoder {
                 self.writeRootNodeKey(target.name.text()).?;
                 self.writeBuildPath(install.destination.text())
             },
+			.NativeArchive => {
+				let archive = step.payload.nativeArchive;
+				self.writeU8(9).?;
+				self.writeBuildPath(archive.path.text()).?;
+				self.writeTarget(targets[archive.targetIndex].view()).?;
+				self.writeCount(archive.systemLibraries.len()).?;
+				for library in archive.systemLibraries.iter() {
+					self.writeString(library.name.text()).?;
+					self.writeU8(match library.mode {
+						.Default => 0,
+						.Static => 1,
+						.Dynamic => 2,
+						_ => return invalidPlan(),
+					}).?;
+				}
+				self.writeCount(archive.libraryPaths.len()).?;
+				for path in archive.libraryPaths.iter() {
+					self.writeString(path.text()).?;
+				}
+				self.writeCount(archive.linkArguments.len()).?;
+				for argument in archive.linkArguments.iter() {
+					self.writeString(argument.text()).?;
+				}
+				!()
+			},
             .ExternalCommand => {
                 let command = step.payload.externalCommand;
                 self.writeU8(2).?;
@@ -554,6 +579,12 @@ extend PlanEncoder {
                     } else if argument.kind is (.BuildOutput) {
                         self.writeU8(2).?;
                         self.writeBuildPath(argument.payload.value.text()).?;
+					} else if argument.kind is (.BuildOutputDirectory) {
+						if command.cachePolicy != CommandCachePolicy::Uncacheable {
+							return invalidPlan();
+						}
+						self.writeU8(3).?;
+						self.writeBuildPath(argument.payload.value.text()).?;
                     } else {
                         return invalidPlan();
                     }
@@ -614,13 +645,17 @@ extend PlanEncoder {
                 }
                 let mut outputCount: usize = 0;
                 for &argument in command.arguments.iter() {
-                    if argument.kind is (.BuildOutput) {
+					if argument.kind == CommandArgumentKind::BuildOutput
+						or argument.kind == CommandArgumentKind::BuildOutputDirectory
+					{
                         outputCount = PlanEncoder::addCount(outputCount, 1).?;
                     }
                 }
                 self.writeCount(outputCount).?;
                 for &argument in command.arguments.iter() {
-                    if argument.kind is (.BuildOutput) {
+					if argument.kind == CommandArgumentKind::BuildOutput
+						or argument.kind == CommandArgumentKind::BuildOutputDirectory
+					{
                         self.writeBuildPath(argument.payload.value.text()).?;
                     }
                 }
@@ -667,7 +702,7 @@ extend PlanEncoder {
     }
 
     fun writeBuild(&mut self, build: &Build) Error!() {
-        self.writeBytes(b"NIA-PLN\x05").?;
+		self.writeBytes(b"NIA-PLN\x06").?;
         self.writeU32(build.protocolEpoch).?;
         self.writeRootPackage().?;
         let packageCount = PlanEncoder::addCount(build.packages.len(), 1).?;

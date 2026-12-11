@@ -381,6 +381,22 @@ pub struct SystemLibrary {
     pub mode: SystemLibraryMode,
 }
 
+/// A native archive exported by an ancestor build step without producing output.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct NativeArchive {
+	/// Build-root archive path owned by a real producer.
+	pub path: LogicalPath,
+	/// Target for which the archive was built.
+	pub target: TargetConfig,
+	/// Ordered system libraries required by this archive.
+	pub libraries: Vec<SystemLibrary>,
+	/// Ordered native library search paths. Absolute SDK paths are permitted and
+	/// make this declaration platform-specific; NUL is not permitted.
+	pub library_paths: Vec<String>,
+	/// Ordered additional linker arguments.
+	pub link_args: Vec<String>,
+}
+
 /// Complete output-changing configuration for one artifact.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct ArtifactConfiguration {
@@ -446,6 +462,8 @@ pub enum PlanPackageSource {
     Local(String),
     /// Direct dependency alias declared in the root package manifest.
     Dependency(String),
+	/// Exact dependency-graph root, resolved independently of a manifest alias.
+	ResolvedDependency(String),
 }
 
 /// Package identity and its explicitly selected source.
@@ -564,6 +582,8 @@ pub enum CommandArgument {
     InputPath(LogicalPath),
     /// Resolve a declared staged output logical path.
     OutputPath(LogicalPath),
+	/// Resolve a declared output directory; only uncacheable commands may use it.
+	OutputDirectory(LogicalPath),
 }
 
 /// One explicitly declared environment input.
@@ -682,6 +702,8 @@ pub enum ActionKind {
         /// Installation destination.
         destination: LogicalPath,
     },
+	/// Export an already-produced native archive; performs no work and owns no output.
+	NativeArchive(NativeArchive),
     /// Dependency-only action with no direct work.
     Aggregate,
     /// Explicit action that cannot participate in persistent caching.
@@ -730,7 +752,8 @@ impl PlanAction {
             }
             ActionKind::GeneratedFile { .. }
             | ActionKind::InstallArtifact { .. }
-            | ActionKind::Aggregate => ActionResourceClass::Io,
+            | ActionKind::Aggregate
+			| ActionKind::NativeArchive(_) => ActionResourceClass::Io,
             ActionKind::Uncacheable { .. } => ActionResourceClass::Conservative,
         }
     }
@@ -1254,6 +1277,7 @@ impl BuildPlan {
         validation::validate_output_ownership(&draft.actions, &draft.artifacts)?;
         validation::validate_build_input_dependencies(&draft)?;
         validation::validate_generated_source_dependencies(&draft)?;
+		dependencies::validate_native_archives(&draft)?;
 
         Ok(Self {
             protocol_epoch: BUILD_PLAN.protocol_epoch,
@@ -1335,6 +1359,24 @@ impl BuildPlan {
     pub fn actions(&self) -> &[PlanAction] {
         &self.actions
     }
+	/// Returns deduplicated ancestor exports in consumer-before-dependency order.
+	///
+	/// Stable topological traversal of the complete ancestor step graph keeps
+	/// shared libraries after all their consumers. Canonical dependency DFS
+	/// discovery order breaks ties. Every step exposing the same action is
+	/// validated to have identical ordered exports.
+	pub fn native_archives_for_action(&self, action: &ActionKey) -> Vec<&NativeArchive> {
+		let mut archives: Vec<&NativeArchive> = Vec::new();
+		for step in self.steps.iter().filter(|step| &step.action == action) {
+			for archive in dependencies::native_archives_for_step(step, &self.steps, &self.actions) {
+				if !archives.contains(&archive) {
+					archives.push(archive);
+				}
+			}
+		}
+		archives
+	}
+
     /// Returns canonical dependency steps.
     pub fn steps(&self) -> &[PlanStep] {
         &self.steps

@@ -46,7 +46,8 @@ pub(root) fun findGeneratedSourceProducer(
         } else if step.kind == StepKind::ExternalCommand {
             let mut output = false;
             for &argument in step.payload.externalCommand.arguments.iter() {
-                if argument.kind == CommandArgumentKind::BuildOutput
+				if (argument.kind == CommandArgumentKind::BuildOutput
+					or argument.kind == CommandArgumentKind::BuildOutputDirectory)
                     and argument.payload.value.equals(path)
                 {
                     output = true;

@@ -53,6 +53,7 @@ fn stream_chunk_len(remaining: u64, buffer_len: usize) -> usize {
 mod action_cache;
 pub mod compiler_inputs;
 mod configure_cache;
+mod dependency_exports;
 mod configure_observation;
 mod coordinator;
 mod lock;
@@ -498,6 +499,12 @@ pub(crate) fn package_source_root(
     if package.key == PackageKey::root() {
         return Some(invocation.package_root.clone());
     }
+	if let PlanPackageSource::ResolvedDependency(root) = &package.source {
+		return invocation.package_graph_report.declared.iter()
+			.find(|edge| edge.resolved_root.as_ref() == Some(root))
+			.and_then(|edge| edge.source_root.clone())
+			.map(normalize_host_path);
+	}
     if let PlanPackageSource::Dependency(name) = &package.source {
         return invocation
             .package_graph_report
@@ -1253,6 +1260,7 @@ fn run_build_single(request: BuildRequest) -> Result<(), BuildError> {
                     nia_timing::emit_counter("build.runner_failures", 1);
                 }
                 let (draft, configure_candidate, configure_reused) = configured?;
+				let draft: BuildDraft = dependency_exports::enrich(&invocation, draft)?;
                 validate_manifest_dependency_references(draft.plan.packages(), &invocation)
                     .map_err(|detail| BuildError::InvalidDependencyReference {
                         path: invocation.plan_draft.clone(),
@@ -1956,7 +1964,7 @@ fn build_explanation_closure_packages(
                 }
                 for argument in &command.arguments {
                     match argument {
-                        CommandArgument::InputPath(path) | CommandArgument::OutputPath(path) => {
+                        CommandArgument::InputPath(path) | CommandArgument::OutputPath(path) | CommandArgument::OutputDirectory(path) => {
                             include_build_explanation_path(path, &mut packages);
                         }
                         CommandArgument::Literal(_) => {}
@@ -1977,6 +1985,7 @@ fn build_explanation_closure_packages(
                     &mut packages,
                 );
             }
+            ActionKind::NativeArchive(archive) => include_build_explanation_path(&archive.path, &mut packages),
             ActionKind::Aggregate | ActionKind::Uncacheable { .. } => {}
         }
     }
@@ -2207,6 +2216,7 @@ fn build_plan_json_value(plan: &BuildPlan) -> serde_json::Value {
                 "source": match &package.source {
                     PlanPackageSource::Local(root) => serde_json::json!({"local": root}),
                     PlanPackageSource::Dependency(name) => serde_json::json!({"dependency": name}),
+					PlanPackageSource::ResolvedDependency(root) => serde_json::json!({"resolved_dependency": root}),
                 },
                 "loaded_modules": usage.loaded_modules,
                 "artifacts": usage.artifacts,
@@ -2512,6 +2522,7 @@ fn action_kind_name(action: &PlanAction) -> &'static str {
         ActionKind::TestExecutable(_) => "test-executable",
         ActionKind::GeneratedFile { .. } => "generated-file",
         ActionKind::InstallArtifact { .. } => "install-artifact",
+        ActionKind::NativeArchive(_) => "native-archive",
         ActionKind::Aggregate => "aggregate",
         ActionKind::Uncacheable { .. } => "uncacheable",
     }
@@ -2655,6 +2666,11 @@ fn action_json_value(plan: &BuildPlan, action: &PlanAction) -> serde_json::Value
                 "destination": logical_path_json(destination),
             }),
         ),
+		ActionKind::NativeArchive(archive) => base("native-archive", serde_json::json!({
+			"path": logical_path_json(&archive.path), "target": archive.target.name(),
+			"libraries": archive.libraries.iter().map(|library| &library.name).collect::<Vec<_>>(),
+			"library_paths": archive.library_paths, "link_args": archive.link_args,
+		})),
         ActionKind::Aggregate => base("aggregate", serde_json::json!({})),
         ActionKind::Uncacheable { description } => base(
             "uncacheable",
@@ -2680,6 +2696,7 @@ fn command_json_value(command: &CommandAction) -> serde_json::Value {
             CommandArgument::Literal(value) => serde_json::json!({ "kind": "literal", "value": value }),
             CommandArgument::InputPath(path) => serde_json::json!({ "kind": "input", "path": logical_path_json(path) }),
             CommandArgument::OutputPath(path) => serde_json::json!({ "kind": "output", "path": logical_path_json(path) }),
+			CommandArgument::OutputDirectory(path) => serde_json::json!({ "kind": "output-directory", "path": logical_path_json(path) }),
         }).collect::<Vec<_>>(),
         "working_directory": logical_path_json(&command.working_directory),
         "environment_policy": environment_policy_name(command.environment_policy),
@@ -2729,6 +2746,7 @@ fn action_output_paths<'a>(plan: &'a BuildPlan, action: &'a PlanAction) -> &'a [
         ActionKind::GeneratedFile { output, .. } => std::slice::from_ref(output),
         ActionKind::InstallArtifact { destination, .. } => std::slice::from_ref(destination),
         ActionKind::CompilerCheck { .. }
+		| ActionKind::NativeArchive(_)
         | ActionKind::Aggregate
         | ActionKind::Uncacheable { .. } => &[],
     }
@@ -2776,10 +2794,11 @@ fn progress_action_description(plan: &BuildPlan, action: &PlanAction) -> Progres
                         .iter()
                         .filter_map(|key| artifact(key).map(|artifact| &artifact.output)),
                 )
+				.chain(plan.native_archives_for_action(&action.key).into_iter().map(|archive| &archive.path))
                 .take(8)
                 .cloned()
                 .collect();
-            (inputs, 1 + static_archives.len())
+            (inputs, 1 + static_archives.len() + plan.native_archives_for_action(&action.key).len())
         }
         ActionKind::InstallArtifact { artifact: key, .. } => {
             let inputs = artifact(key)
@@ -3774,6 +3793,14 @@ fn validate_manifest_dependency_references(
     invocation: &BuildInvocation,
 ) -> Result<(), String> {
     for package in packages {
+		if let PlanPackageSource::ResolvedDependency(root) = &package.source {
+			if !invocation.package_graph_report.resolved.iter().any(|node| &node.root == root)
+				|| package_source_root(invocation, package).is_none()
+			{
+				return Err(format!("resolved dependency `{root}` is not present in the selected package graph"));
+			}
+			continue;
+		}
         let PlanPackageSource::Dependency(name) = &package.source else {
             continue;
         };
