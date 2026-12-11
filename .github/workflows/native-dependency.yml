@@ -1,0 +1,120 @@
+# Focused end-to-end verification for dependency-owned native build exports.
+# Builds the compiler and sample programs; does not run Rust test/format suites.
+name: native dependency build exports
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - ".github/workflows/native-dependency.yml"
+      - ".cargo/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "crates/**"
+      - "lib/**"
+      - "examples/build/native-dependency/**"
+      - "tools/ci/verify-native-dependency.ps1"
+      - "tools/llvm/**"
+  push:
+    branches:
+      - ci/dependency-build-exports
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-dependency-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  linux:
+    name: Native dependency exports (Linux x64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      CARGO_TERM_COLOR: always
+      LLVM_SOURCE_ROOT: ${{ github.workspace }}/target/llvm-source
+      LLVM_BUILD_ROOT: ${{ github.workspace }}/target/llvm-static/build
+      LLVM_SYS_231_PREFIX: ${{ github.workspace }}/target/llvm-static/install
+      LLVM_TARGETS_TO_BUILD: X86;AArch64
+      LLVM_ENABLE_PROJECTS: clang;lld
+      # Hosted runners have limited memory; avoid parallel LLVM C++ links exhausting it.
+      LLVM_BUILD_JOBS: "2"
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Install Rust stable
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+          rustc --version --verbose
+          cargo --version
+
+      - name: Install static LLVM build prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes cmake ninja-build gcc g++ make curl git
+
+      # Same version/targets/projects/host/script identity as the static release
+      # cache scheme; never restore an approximate prefix or use apt dynamic LLVM.
+      - name: Restore pinned static LLVM
+        id: llvm-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: target/llvm-static/install
+          key: nia-llvm-23.1.2-${{ env.LLVM_TARGETS_TO_BUILD }}-${{ env.LLVM_ENABLE_PROJECTS }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/llvm/build-static.sh') }}
+
+      - name: Build pinned static LLVM
+        if: steps.llvm-cache.outputs.cache-hit != 'true'
+        run: tools/llvm/build-static.sh
+
+      - name: Verify LLVM identity and native tools
+        run: |
+          test "$("${LLVM_SYS_231_PREFIX}/bin/llvm-config" --version)" = "23.1.2"
+          test "$("${LLVM_SYS_231_PREFIX}/bin/llvm-config" --shared-mode)" = "static"
+          test -x "${LLVM_SYS_231_PREFIX}/bin/clang"
+          test -x "${LLVM_SYS_231_PREFIX}/bin/ld.lld"
+          echo "${LLVM_SYS_231_PREFIX}/bin" >> "${GITHUB_PATH}"
+          echo "CLANG=${LLVM_SYS_231_PREFIX}/bin/clang" >> "${GITHUB_ENV}"
+
+      # Save before sample execution so a sample failure does not waste an LLVM rebuild.
+      - name: Save verified static LLVM
+        if: steps.llvm-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: target/llvm-static/install
+          key: ${{ steps.llvm-cache.outputs.cache-primary-key }}
+
+      - name: Cache Cargo downloads
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: nia-native-dependency-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            nia-native-dependency-${{ runner.os }}-${{ runner.arch }}-
+
+      # Do not override RUSTFLAGS or repository target configuration (notably the
+      # static CRT defaults for a future Windows matrix). This first version is Linux only.
+      - name: Build release compiler
+        run: cargo build --locked --release -p nia-cli --no-default-features --features llvm-static
+
+      - name: Stage portable resources and verify consumers
+        shell: pwsh
+        timeout-minutes: 30
+        run: |
+          ./tools/ci/verify-native-dependency.ps1 -Nia target/release/nia -ExampleRoot examples/build/native-dependency
+
+      - name: Publish native dependency verification evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: nia-native-dependency-linux-x64-evidence
+          path: |
+            target/native-dependency-evidence/**/*.log
+            target/native-dependency-evidence/**/result.txt
+          if-no-files-found: warn
+          retention-days: 14
