@@ -2,7 +2,7 @@
 //! Configure dependency-owned native exports and splice their prerequisites into the app plan.
 
 use super::*;
-use nia_package_metadata::{PackageGraphReport, PackageGraphNode};
+use nia_package_metadata::{PackageDependencyReport, PackageGraphReport, PackageGraphNode, PackageId};
 use nia_target::TargetConfig;
 use std::cell::RefCell;
 
@@ -15,13 +15,21 @@ struct Consumer {
 }
 
 pub(super) fn enrich(invocation: &BuildInvocation, mut draft: BuildDraft) -> ExportResult<BuildDraft> {
+	// Resolver nodes are path-qualified: a diamond can contain the same physical
+	// package under several graph roots. Configure its native exports only once.
+	let original: &BuildInvocation = invocation;
+	let mut canonical: BuildInvocation = invocation.clone();
+	canonical.package_graph_report = canonical_report(invocation)?;
+	let invocation: &BuildInvocation = &canonical;
 	let mut plan: BuildPlanDraft = thaw(&draft.plan);
 	let mut consumers: Vec<Consumer> = Vec::new();
 	for action in &plan.actions {
 		let ActionKind::CompilerEmit { artifact, target, .. } = &action.kind else { continue };
 		let Some(product) = plan.artifacts.iter().find(|product| product.key == *artifact) else { continue };
 		if product.kind != PlanArtifactKind::Executable { continue; }
-		let Some(owner) = graph_owner(invocation, &plan, artifact.package())? else { continue };
+		let Some(owner) = graph_owner(original, &plan, artifact.package())? else { continue };
+		let owner_source: PathBuf = graph_source(original, &owner)?;
+		let owner: String = graph_root_for_source(invocation, &owner_source)?;
 		let dependencies: BTreeSet<String> = application_dependencies(&invocation.package_graph_report, &owner, product.mode);
 		consumers.push(Consumer { action: action.key.clone(), target: *target, dependencies });
 	}
@@ -68,6 +76,39 @@ pub(super) fn enrich(invocation: &BuildInvocation, mut draft: BuildDraft) -> Exp
 	}
 	draft.plan = BuildPlan::freeze(plan).map_err(|error| failure(invocation, error.to_string()))?;
 	Ok(draft)
+}
+
+fn canonical_report(invocation: &BuildInvocation) -> ExportResult<PackageGraphReport> {
+	let mut aliases: BTreeMap<String, String> = BTreeMap::new();
+	let mut identities: Vec<(PathBuf, PackageId, String)> = Vec::new();
+	for node in &invocation.package_graph_report.resolved {
+		let source: PathBuf = graph_source(invocation, &node.root)?;
+		let existing: Option<&(PathBuf, PackageId, String)> = identities.iter()
+			.find(|(physical, package, _)| *physical == source && *package == node.manifest.package);
+		let canonical: String = if let Some((_, _, root)) = existing {
+			root.clone()
+		} else {
+			identities.push((source, node.manifest.package.clone(), node.root.clone()));
+			node.root.clone()
+		};
+		aliases.insert(node.root.clone(), canonical);
+	}
+	let mut report: PackageGraphReport = invocation.package_graph_report.clone();
+	report.resolved.retain(|node| aliases.get(&node.root) == Some(&node.root));
+	for edge in &mut report.declared {
+		if let Some(owner) = aliases.get(&edge.owner_root) { edge.owner_root = owner.clone(); }
+		if let Some(root) = &mut edge.resolved_root {
+			if let Some(canonical) = aliases.get(root) { *root = canonical.clone(); }
+		}
+	}
+	// Merged aliases can repeat the same declaration. Keep one deterministic
+	// edge while retaining distinct sources, versions, scopes, and aliases.
+	let mut declared: Vec<PackageDependencyReport> = Vec::new();
+	for edge in report.declared {
+		if !declared.contains(&edge) { declared.push(edge); }
+	}
+	report.declared = declared;
+	Ok(report)
 }
 
 fn export_frontier(report: &PackageGraphReport, configured: &BTreeMap<(String, TargetConfig), Vec<StepKey>>, dependencies: &BTreeSet<String>, target: TargetConfig) -> Vec<StepKey> {
