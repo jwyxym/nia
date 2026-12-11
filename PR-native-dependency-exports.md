@@ -88,7 +88,10 @@ _ = b.exportNativeArchive("native-export",
 - [x] `git diff --check` 通过。
 - [x] 验证脚本通过 PowerShell AST 静态解析。
 - [x] 已创建并推送两个新分支；没有推送或修改 `main`。
-- [ ] 完整编译与端到端样例验证：等待 GitHub Actions 结果。
+- [x] Linux x64 完整 release 编译与三个消费者端到端样例验证通过：[Actions run 48777963112](https://github.com/jwyxym/nia/actions/runs/48777963112)，验证提交 `f6c8a3f19e75fa0d6275a238f00130a09a2787f1`。
+- [x] direct / transitive / diamond 的 fresh、repeat、run、fresh/warm dry-run 及单份桥接归档断言均通过。
+
+首次 Actions 的 Rust release 编译成功，但样例配置发现 `resolveArtifactTarget` 的模块可见性错误；功能提交 `8b5ebc7` 将 helper 限定为标准库内部可见后，上述运行全绿。验证证据已上传为 `nia-native-dependency-linux-x64-evidence` artifact。本文档的后续提交仅更新验证记录，不改变已验证的源码和脚本。
 
 ### 可复核入口
 
@@ -100,7 +103,7 @@ _ = b.exportNativeArchive("native-export",
 
 CI 额外断言三个消费者均恰好产生一份桥接归档，以覆盖同一物理包经过不同依赖 alias 的去重。
 
-本地尝试 `cargo check -p nia-build -p nia-cli`，在 `nia-llvm` / `llvm-sys` 依赖阶段因缺少 LLVM 23 的 `llvm-config` 而失败；不能据此宣称构建系统集成代码已通过完整编译。本地未运行 `cargo build`、`cargo test` 或 `cargo fmt`。Actions 中只运行 compiler build 和样例接入验证，不运行 Rust test/format suites。
+本地尝试 `cargo check -p nia-build -p nia-cli`，在 `nia-llvm` / `llvm-sys` 依赖阶段因缺少 LLVM 23 的 `llvm-config` 而失败；该次本地检查不能证明完整集成代码可编译，完整编译证据来自上述成功的 Linux CI。本地未运行 `cargo build`、`cargo test` 或 `cargo fmt`。Actions 中只运行 compiler build 和样例接入验证，不运行 Rust test/format suites。
 
 ## 已知限制与评审重点
 
