@@ -92,6 +92,7 @@ try {
 		$built = @(Get-NativeSnapshot)
 		$nativeArchives = @(Get-ChildItem -LiteralPath "$consumer/build/out" -File -Recurse | Where-Object Name -in @('native-bridge.a', 'native-bridge.lib'))
 		if ($built.Count -eq 0 -or $nativeArchives.Count -eq 0) { throw "Fresh build produced no exported native archive: $name" }
+		if ($nativeArchives.Count -ne 1) { throw "Expected one deduplicated bridge archive for $name, found $($nativeArchives.Count)" }
 		# Native external actions may be intentionally uncacheable: retain decisions without requiring a hit.
 		$null = Invoke-Nia "$name-repeat" @('build', 'consumer', '--root', $consumer, '--print-cache')
 		# The sample's run step calls its executable and reports success via exit status (no stdout).
