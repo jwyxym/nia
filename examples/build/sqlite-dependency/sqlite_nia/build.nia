@@ -1,24 +1,38 @@
 using std::build;
 using std::slice;
 
+// Returned views must borrow static storage, never function-local literals.
+static cargoLinuxX64: [char; 24] = "x86_64-unknown-linux-gnu";
+static cargoLinuxArm64: [char; 25] = "aarch64-unknown-linux-gnu";
+static cargoWindowsX64: [char; 22] = "x86_64-pc-windows-msvc";
+static cargoWindowsArm64: [char; 23] = "aarch64-pc-windows-msvc";
+static cargoMacosX64: [char; 19] = "x86_64-apple-darwin";
+static cargoMacosArm64: [char; 20] = "aarch64-apple-darwin";
+static archiveLinuxX64: [char; 61] = "cargo/x86_64-unknown-linux-gnu/release/libsqlite_nia_native.a";
+static archiveLinuxArm64: [char; 62] = "cargo/aarch64-unknown-linux-gnu/release/libsqlite_nia_native.a";
+static archiveWindowsX64: [char; 58] = "cargo/x86_64-pc-windows-msvc/release/sqlite_nia_native.lib";
+static archiveWindowsArm64: [char; 59] = "cargo/aarch64-pc-windows-msvc/release/sqlite_nia_native.lib";
+static archiveMacosX64: [char; 56] = "cargo/x86_64-apple-darwin/release/libsqlite_nia_native.a";
+static archiveMacosArm64: [char; 57] = "cargo/aarch64-apple-darwin/release/libsqlite_nia_native.a";
+
 // Nia's canonical Linux/macOS names are not Cargo target triples.
 fun cargoTarget(target: build::TargetView) build::Error!&[char] {
-	if target.name().equals(&"x86_64-unknown-linux") { return !&"x86_64-unknown-linux-gnu"; }
-	if target.name().equals(&"aarch64-unknown-linux") { return !&"aarch64-unknown-linux-gnu"; }
-	if target.name().equals(&"x86_64-pc-windows-msvc") { return !&"x86_64-pc-windows-msvc"; }
-	if target.name().equals(&"aarch64-pc-windows-msvc") { return !&"aarch64-pc-windows-msvc"; }
-	if target.name().equals(&"x86_64-apple-macos") { return !&"x86_64-apple-darwin"; }
-	if target.name().equals(&"aarch64-apple-macos") { return !&"aarch64-apple-darwin"; }
+	if target.name().equals(&"x86_64-unknown-linux") { return !cargoLinuxX64; }
+	if target.name().equals(&"aarch64-unknown-linux") { return !cargoLinuxArm64; }
+	if target.name().equals(&"x86_64-pc-windows-msvc") { return !cargoWindowsX64; }
+	if target.name().equals(&"aarch64-pc-windows-msvc") { return !cargoWindowsArm64; }
+	if target.name().equals(&"x86_64-apple-macos") { return !cargoMacosX64; }
+	if target.name().equals(&"aarch64-apple-macos") { return !cargoMacosArm64; }
 	.Invalid { operation: .Validate, subject: .Targets }!
 }
 
 fun archivePath(target: build::TargetView) build::Error!build::BuildPathView {
-	if target.name().equals(&"x86_64-unknown-linux") { return !.init(&"cargo/x86_64-unknown-linux-gnu/release/libsqlite_nia_native.a"); }
-	if target.name().equals(&"aarch64-unknown-linux") { return !.init(&"cargo/aarch64-unknown-linux-gnu/release/libsqlite_nia_native.a"); }
-	if target.name().equals(&"x86_64-pc-windows-msvc") { return !.init(&"cargo/x86_64-pc-windows-msvc/release/sqlite_nia_native.lib"); }
-	if target.name().equals(&"aarch64-pc-windows-msvc") { return !.init(&"cargo/aarch64-pc-windows-msvc/release/sqlite_nia_native.lib"); }
-	if target.name().equals(&"x86_64-apple-macos") { return !.init(&"cargo/x86_64-apple-darwin/release/libsqlite_nia_native.a"); }
-	if target.name().equals(&"aarch64-apple-macos") { return !.init(&"cargo/aarch64-apple-darwin/release/libsqlite_nia_native.a"); }
+	if target.name().equals(&"x86_64-unknown-linux") { return !.init(archiveLinuxX64); }
+	if target.name().equals(&"aarch64-unknown-linux") { return !.init(archiveLinuxArm64); }
+	if target.name().equals(&"x86_64-pc-windows-msvc") { return !.init(archiveWindowsX64); }
+	if target.name().equals(&"aarch64-pc-windows-msvc") { return !.init(archiveWindowsArm64); }
+	if target.name().equals(&"x86_64-apple-macos") { return !.init(archiveMacosX64); }
+	if target.name().equals(&"aarch64-apple-macos") { return !.init(archiveMacosArm64); }
 	.Invalid { operation: .Validate, subject: .Targets }!
 }
 
