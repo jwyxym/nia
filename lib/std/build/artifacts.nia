@@ -70,7 +70,7 @@ extend Build {
 
     /// An artifact without a target uses the invocation artifact target. A
     /// selected view must name a member of this build's target matrix.
-    fun resolveArtifactTarget(&self, target: ?TargetView, subject: Subject) Error!usize {
+	pub(root) fun resolveArtifactTarget(&self, target: ?TargetView, subject: Subject) Error!usize {
         match target {
             null => !self.artifactTarget,
             ?view => if self.findTarget(view.name) is ?index {
