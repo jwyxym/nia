@@ -2668,7 +2668,13 @@ fn action_json_value(plan: &BuildPlan, action: &PlanAction) -> serde_json::Value
         ),
 		ActionKind::NativeArchive(archive) => base("native-archive", serde_json::json!({
 			"path": logical_path_json(&archive.path), "target": archive.target.name(),
-			"libraries": archive.libraries.iter().map(|library| &library.name).collect::<Vec<_>>(),
+			"libraries": archive.libraries.iter().map(|library| serde_json::json!({
+				"name": library.name, "mode": match library.mode {
+					SystemLibraryMode::Default => "default",
+					SystemLibraryMode::Static => "static",
+					SystemLibraryMode::Dynamic => "dynamic",
+				},
+			})).collect::<Vec<_>>(),
 			"library_paths": archive.library_paths, "link_args": archive.link_args,
 		})),
         ActionKind::Aggregate => base("aggregate", serde_json::json!({})),
