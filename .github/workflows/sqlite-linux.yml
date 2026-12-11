@@ -1,0 +1,68 @@
+# Fast SQLite iteration while other hosts populate their first LLVM caches.
+name: SQLite Linux iteration
+on:
+  push:
+    branches: [ci/dependency-build-exports]
+    paths:
+      - '.github/workflows/sqlite-linux.yml'
+      - 'tools/ci/verify-sqlite-dependency.ps1'
+      - 'examples/build/sqlite-dependency/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: sqlite-linux-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        cross: [false, true]
+    env:
+      LLVM_SYS_231_PREFIX: ${{ github.workspace }}/target/llvm-static/install
+      LLVM_TARGETS_TO_BUILD: X86;AArch64
+      LLVM_ENABLE_PROJECTS: clang;lld
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v7
+      - name: Restore existing Linux LLVM cache
+        uses: actions/cache/restore@v6
+        with:
+          path: target/llvm-static/install
+          key: nia-llvm-23.1.2-${{ env.LLVM_TARGETS_TO_BUILD }}-${{ env.LLVM_ENABLE_PROJECTS }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/llvm/build-static.sh') }}
+          fail-on-cache-miss: true
+      - name: Install prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes gcc-aarch64-linux-gnu qemu-user file
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+          rustup target add aarch64-unknown-linux-gnu
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          'CC_aarch64_unknown_linux_gnu=aarch64-linux-gnu-gcc' >> $env:GITHUB_ENV
+          'AR_aarch64_unknown_linux_gnu=aarch64-linux-gnu-ar' >> $env:GITHUB_ENV
+      - name: Build compiler
+        run: |
+          cargo build --locked --release -p nia-cli --no-default-features --features llvm-static
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify SQLite
+        run: |
+          if ('${{ matrix.cross }}' -eq 'true') {
+            ./tools/ci/verify-sqlite-dependency.ps1 -Target aarch64-unknown-linux -Cross
+          } else {
+            ./tools/ci/verify-sqlite-dependency.ps1
+          }
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: sqlite-linux-cross-${{ matrix.cross }}
+          path: |
+            target/sqlite-dependency-evidence/**/*.log
+            target/sqlite-dependency-evidence/**/result.txt
+          if-no-files-found: warn
