@@ -11,12 +11,12 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: sqlite-dependency-${{ github.ref }}
+  cancel-in-progress: false
 jobs:
   verify:
     name: SQLite (${{ matrix.name }})
-    concurrency:
-      group: sqlite-dependency-${{ github.ref }}-${{ matrix.name }}
-      cancel-in-progress: false
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 180
     strategy:
