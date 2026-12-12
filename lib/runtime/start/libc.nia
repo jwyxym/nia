@@ -1,3 +1,5 @@
 // Hosted startup is entered only through the target C runtime.
 @[if os == "linux"]
 pub(root) module linux;
+@[if os == "windows"]
+pub(root) module windows;

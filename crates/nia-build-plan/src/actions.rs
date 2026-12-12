@@ -49,10 +49,10 @@ pub(crate) fn canonicalize_actions(
 	for action in actions.iter() {
 		let unsupported: bool = match &action.kind {
 			ActionKind::CompilerCheck { target, runtime, .. } => {
-				*runtime == Runtime::Libc && target.os() != nia_target::Os::Linux
+				*runtime == Runtime::Libc && !matches!(target.os(), nia_target::Os::Linux | nia_target::Os::Windows)
 			}
 			ActionKind::CompilerEmit { target, artifact, .. } => {
-				target.os() != nia_target::Os::Linux
+				!matches!(target.os(), nia_target::Os::Linux | nia_target::Os::Windows)
 					&& artifacts_by_key.get(artifact).is_some_and(|artifact| artifact.runtime == Runtime::Libc)
 			}
 			_ => false,
@@ -60,7 +60,7 @@ pub(crate) fn canonicalize_actions(
 		if unsupported {
 			return Err(PlanError::InvalidCommand {
 				action: action.key.clone(),
-				reason: "the libc runtime is supported only on Linux targets",
+				reason: "the libc runtime is supported only on Linux and Windows targets",
 			});
 		}
 	}

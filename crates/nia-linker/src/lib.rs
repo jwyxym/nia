@@ -772,7 +772,7 @@ pub struct ArchiveInvocation {
 pub struct LinkOptions {
     /// Executable linker selection.
     pub linker: ExecutableLinker,
-	/// The target libc CRT owns `_start`; Nia supplies only C ABI `main`.
+	/// The target C runtime owns process entry; Nia supplies only C ABI `main`.
 	pub libc_startup: bool,
     /// Optional entry symbol passed with `-e`.
     pub entry: Option<String>,
@@ -919,7 +919,9 @@ fn write_fingerprint_file(
 impl LinkOptions {
     fn effective_entry(&self, target: TargetConfig) -> &str {
         self.entry.as_deref().unwrap_or_else(|| {
-            if target.object_format() == ObjectFormat::MachO {
+			if self.libc_startup && target.object_format() == ObjectFormat::Coff {
+				"mainCRTStartup"
+			} else if target.object_format() == ObjectFormat::MachO {
                 "_main"
             } else {
                 "_start"
@@ -1175,6 +1177,9 @@ impl LinkOptions {
                 self.gnu_like_invocation(target, &linker, inputs, output)?
             }
             LinkerFlavor::LldLink => {
+				if self.libc_startup && self.entry.as_deref().is_some_and(|entry: &str| entry != "mainCRTStartup") {
+					return Err(LinkerConfigError::Libc { message: "Windows libc startup requires the SDK CRT entry `mainCRTStartup`".to_string() });
+				}
                 self.form_for(target)?;
                 self.coff_invocation(target, &linker, inputs, output)
             }
@@ -1300,6 +1305,11 @@ impl LinkOptions {
         args.push("/TIMESTAMP:0".to_string());
         args.push(format!("/ENTRY:{}", self.effective_entry(target)));
         args.push("/SUBSYSTEM:CONSOLE".to_string());
+		if self.libc_startup {
+			// The SDK's executable startup object owns the VCRT/UCRT lifecycle.
+			// Resolving its entry pulls the real implementation from this archive.
+			args.push("/DEFAULTLIB:msvcrt.lib".to_string());
+		}
         // Keep only the sections the entry and the retained definitions reach.
         // lld-link would also fold identical functions without `/DEBUG`; Nia
         // keeps distinct functions at distinct addresses on every format.
