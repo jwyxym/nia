@@ -27,6 +27,7 @@ using root::process::convert;
 using root::process::env;
 pub using env;
 using root::process::exit_code;
+pub using exit_code;
 using root::process::format;
 using root::process::init;
 pub using init;
