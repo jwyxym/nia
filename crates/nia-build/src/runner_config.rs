@@ -69,6 +69,7 @@ pub(crate) fn encode(invocation: &BuildInvocation) -> Result<Vec<u8>, BuildError
         payload.push(match artifact.runtime {
             ArtifactRuntime::Bare => 0,
             ArtifactRuntime::Freestanding => 1,
+			ArtifactRuntime::Libc => 2,
         });
     }
 
@@ -406,7 +407,7 @@ mod tests {
             let name = cursor.text()?;
             let path = cursor.text()?;
             let runtime = cursor.byte()?;
-            if kind > 1 || runtime > 1 {
+            if kind > 1 || runtime > 2 {
                 return Err(DecodeError::Tag);
             }
             artifacts.push((kind, name, path, runtime));

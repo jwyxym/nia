@@ -936,7 +936,7 @@ fn help_and_version_use_nia_command_name() {
     let check_stdout = String::from_utf8_lossy(&check_help.stdout);
     assert!(!check_stdout.contains("--exe"), "{check_stdout}");
     assert!(
-        check_stdout.contains("--runtime <bare|freestanding>"),
+        check_stdout.contains("--runtime <bare|freestanding|libc>"),
         "{check_stdout}"
     );
     assert!(check_stdout.contains("--opt-report"), "{check_stdout}");

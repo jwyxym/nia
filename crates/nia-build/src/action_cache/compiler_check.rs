@@ -609,7 +609,7 @@ fn decode_entry(encoded: &[u8]) -> Option<DecodedEntry> {
     let profile = read_tag(&mut cursor, 2)?;
     let compilation_mode = read_tag(&mut cursor, 2)?;
     let optimization = read_tag(&mut cursor, 6)?;
-    let runtime = read_tag(&mut cursor, 2)?;
+    let runtime = read_tag(&mut cursor, 3)?;
     let configuration = read_bytes(&mut cursor, encoded.len())?;
     let source_len = usize::try_from(read_u64(&mut cursor)?).ok()?;
     (source_len <= encoded.len()).then_some(())?;
@@ -914,6 +914,7 @@ fn runtime_tag(runtime: Runtime) -> u8 {
     match runtime {
         Runtime::Bare => 0,
         Runtime::Freestanding => 1,
+		Runtime::Libc => 2,
     }
 }
 

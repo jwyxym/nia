@@ -554,8 +554,8 @@ pub(crate) const OPTIONS: &[OptionSpec] = &[
         names: &["--runtime"],
         arity: Arity::Value,
         scope: Scope::CHECK.or(EMIT_COMPILED),
-        usage: "--runtime <bare|freestanding>",
-        about: "select the program runtime (default: bare; executables require freestanding)",
+        usage: "--runtime <bare|freestanding|libc>",
+		about: "select the program runtime (default: bare; executables default to freestanding; libc requires Linux)",
     },
     OptionSpec {
         id: OptionId::CacheDir,

@@ -387,6 +387,8 @@ pub enum ArtifactRuntime {
     Freestanding,
     /// No startup code; the program supplies its own entry symbol.
     Bare,
+	/// Linux hosted startup using the platform C runtime.
+	Libc,
 }
 
 /// One `[[executable]]` or `[[test]]` entry of a package manifest.
@@ -2874,9 +2876,10 @@ fn manifest_artifacts(
             let runtime = match raw.runtime.as_deref() {
                 None | Some("freestanding") => ArtifactRuntime::Freestanding,
                 Some("bare") => ArtifactRuntime::Bare,
+				Some("libc") => ArtifactRuntime::Libc,
                 Some(other) => {
                     return Err(invalid(format!(
-                        "[[{table}]] `{name}` runtime `{other}` must be `freestanding` or `bare`"
+                        "[[{table}]] `{name}` runtime `{other}` must be `freestanding`, `bare`, or `libc`"
                     )));
                 }
             };

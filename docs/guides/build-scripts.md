@@ -263,6 +263,23 @@ target. Executables also support:
 
 Object files and static archives do not select a runtime.
 
+### Linux Hosted Startup
+
+Select `withRuntime(build::Runtime::Libc)` on an executable to use Linux
+hosted startup through the platform C runtime. The equivalent manifest setting
+is `runtime = "libc"` in an `[[executable]]` or `[[test]]` table; direct compiler
+invocations accept `nia emit --exe src/main.nia --runtime libc`.
+Omitting the selection still uses `Freestanding` for executables and test
+suites. `Bare` continues to mean that the program provides its own entry point.
+
+`Libc` is supported only for Linux targets; selecting it for another operating
+system is an error, not a fallback to freestanding startup. It requires a
+matching Linux C toolchain/SDK, including the C runtime startup objects and
+libraries for the selected target and linkage form. Cross-compilation requires
+the corresponding target SDK; Nia does not supply a system libc. Runtime
+selection and `withLinkage` remain independent: choose the linkage form and
+provide its platform resources explicitly as needed.
+
 ### Artifact Configuration
 
 All three artifact option types support the same output-changing configuration

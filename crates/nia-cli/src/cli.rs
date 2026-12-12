@@ -69,6 +69,7 @@ pub(crate) enum ProgressMode {
 pub(crate) enum RuntimeMode {
     Bare,
     Freestanding,
+	Libc,
 }
 
 #[derive(Debug)]
@@ -178,6 +179,7 @@ pub(crate) struct EmitObjOptions {
 
 #[derive(Debug)]
 pub(crate) struct EmitExeOptions {
+	pub(crate) runtime: RuntimeMode,
     /// `None` derives the path from the source and artifact target.
     pub(crate) output: Option<PathBuf>,
     pub(crate) cache_dir: Option<PathBuf>,
@@ -1075,11 +1077,12 @@ fn parse_emit_obj(scanned: &Scanned, topic: HelpTopic) -> CliResult<EmitObjOptio
 
 fn parse_emit_exe(scanned: &Scanned, topic: HelpTopic) -> CliResult<EmitExeOptions> {
     let err = |message: String| CliError::new(message, topic);
-    if runtime(scanned, RuntimeMode::Freestanding, topic)? != RuntimeMode::Freestanding {
-        return Err(err(
-            "`nia emit --exe` supports only `--runtime freestanding`".to_string(),
-        ));
-    }
+	let runtime: RuntimeMode = runtime(scanned, RuntimeMode::Freestanding, topic)?;
+	if runtime == RuntimeMode::Bare {
+		return Err(err(
+			"`nia emit --exe` supports only `--runtime freestanding` or `--runtime libc`".to_string(),
+		));
+	}
     let mut link_options = nia_linker::LinkOptions::default();
     let mut explicit_linker_program = false;
     let mut form = None::<nia_linker::ExecutableForm>;
@@ -1126,6 +1129,7 @@ fn parse_emit_exe(scanned: &Scanned, topic: HelpTopic) -> CliResult<EmitExeOptio
         .transpose()
         .map_err(err)?;
     Ok(EmitExeOptions {
+		runtime,
         output: scanned
             .last(OptionId::Output)
             .map(|occurrence| PathBuf::from(value(occurrence))),
@@ -1238,8 +1242,9 @@ fn parse_runtime(value: &str) -> Result<RuntimeMode, String> {
     match value {
         "bare" => Ok(RuntimeMode::Bare),
         "freestanding" => Ok(RuntimeMode::Freestanding),
+		"libc" => Ok(RuntimeMode::Libc),
         _ => Err(format!(
-            "unknown runtime `{value}`; expected `bare` or `freestanding`"
+            "unknown runtime `{value}`; expected `bare`, `freestanding`, or `libc`"
         )),
     }
 }

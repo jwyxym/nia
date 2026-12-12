@@ -39,6 +39,8 @@ use nia_backend_ir::{CodegenUnitKey, IncrementalLinkInputs};
 use nia_query::{FingerprintDomain, QueryFingerprintBuilder};
 use nia_target::{Arch, ObjectFormat, Os, TargetConfig};
 
+mod libc;
+
 const LINK_RESULT_FINGERPRINT_DOMAIN: FingerprintDomain =
     FingerprintDomain::new("nia.link-result-components");
 
@@ -770,6 +772,8 @@ pub struct ArchiveInvocation {
 pub struct LinkOptions {
     /// Executable linker selection.
     pub linker: ExecutableLinker,
+	/// The target libc CRT owns `_start`; Nia supplies only C ABI `main`.
+	pub libc_startup: bool,
     /// Optional entry symbol passed with `-e`.
     pub entry: Option<String>,
     /// ELF executable form, or `None` for the target's default. COFF and
@@ -998,7 +1002,9 @@ impl LinkOptions {
         target: TargetConfig,
         toolchain_identity: nia_toolchain::ToolchainIdentityFingerprint,
     ) -> Result<Option<LinkResultEnvironmentFingerprint>, LinkerConfigError> {
-        if self.sysroot.is_some() || !self.libraries.is_empty() || !self.raw_args.is_empty() {
+		// GCC's SDK includes linker scripts, transitive archives and loader inputs.
+		// Until all are content-tracked, never reuse a libc executable result.
+        if self.libc_startup || self.sysroot.is_some() || !self.libraries.is_empty() || !self.raw_args.is_empty() {
             return Ok(None);
         }
         let linker = self.linker.resolve(target)?;
@@ -1193,8 +1199,14 @@ impl LinkOptions {
     ) -> Result<LinkerInvocation, LinkerConfigError> {
         // `form_for` is `Some` for every ELF target.
         let form = self.form_for(target)?.unwrap_or(ExecutableForm::StaticPie);
-        let mut args = Vec::new();
-        if let Some(sysroot) = &self.sysroot {
+		let libc: Option<libc::LibcInputs> = if self.libc_startup {
+			if self.entry.as_deref().is_some_and(|entry: &str| entry != "_start") {
+				return Err(LinkerConfigError::Libc { message: "libc startup requires CRT entry `_start`, not a Nia entry override".to_string() });
+			}
+			Some(libc::resolve(self, target, &form)?)
+		} else { None };
+        let mut args: Vec<String> = Vec::new();
+        if let Some(sysroot) = libc.as_ref().and_then(|inputs: &libc::LibcInputs| inputs.sysroot.as_ref()).or(self.sysroot.as_ref()) {
             args.push(format!("--sysroot={sysroot}"));
         }
         args.push("-e".to_string());
@@ -1203,6 +1215,9 @@ impl LinkOptions {
             args.push("-m".to_string());
             args.push(emulation.to_string());
         }
+		if let Some(inputs) = &libc {
+			args.extend(inputs.head.iter().cloned());
+		}
         args.extend(
             inputs
                 .as_slice()
@@ -1219,7 +1234,7 @@ impl LinkOptions {
                 args.extend(["-static", "-pie", "--no-dynamic-linker"].map(str::to_string));
                 // Startup applies RELR as well as REL/RELA; only LLD's GNU
                 // flavor is known to support packing them.
-                if linker.flavor == LinkerFlavor::Lld {
+                if linker.flavor == LinkerFlavor::Lld && !self.libc_startup {
                     args.extend(["-z", "pack-relative-relocs"].map(str::to_string));
                 }
             }
@@ -1231,7 +1246,11 @@ impl LinkOptions {
         // Objects give every function and data object a section of its own;
         // keep only those the entry and the retained definitions reach.
         args.push("--gc-sections".to_string());
-        for path in self.default_library_paths_for_linker(target, linker) {
+		let paths: Vec<String> = match &libc {
+			Some(inputs) => inputs.paths.clone(),
+			None => self.default_library_paths_for_linker(target, linker),
+		};
+        for path in paths {
             args.push("-L".to_string());
             args.push(path);
         }
@@ -1247,6 +1266,8 @@ impl LinkOptions {
         self.push_gnu_like_libraries(dynamic, &mut args);
         if let ExecutableForm::Dynamic(interpreter) = &form {
             let path = match interpreter {
+				Interpreter::Standard if self.libc_startup => standard_dynamic_linker_for(target)
+					.map(str::to_string).ok_or(LinkerConfigError::NoStandardInterpreter { target })?,
                 Interpreter::Standard => dynamic_linker_for_target(target)?
                     .ok_or(LinkerConfigError::NoStandardInterpreter { target })?,
                 Interpreter::Path(path) => path.clone(),
@@ -1255,6 +1276,9 @@ impl LinkOptions {
             args.push(path);
         }
         args.extend(self.raw_args.iter().cloned());
+		if let Some(inputs) = &libc {
+			args.extend(inputs.tail.iter().cloned());
+		}
         args.push("-o".to_string());
         args.push(output.to_string_lossy().into_owned());
         Ok(LinkerInvocation {
@@ -1581,6 +1605,11 @@ pub struct LinkerInvocation {
 /// Failure while resolving a linker, archive tool, or target runtime metadata.
 #[derive(Debug)]
 pub enum LinkerConfigError {
+	/// Target libc SDK or startup selection was invalid.
+	Libc {
+		/// Actionable target SDK diagnostic.
+		message: String,
+	},
     /// An explicitly selected archive tool was not found.
     ArchiveToolNotFound {
         /// Requested program name/path.
@@ -1638,6 +1667,7 @@ pub enum LinkerConfigError {
 impl std::fmt::Display for LinkerConfigError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+			Self::Libc { message } => f.write_str(message),
             Self::ArchiveToolNotFound { program } => {
                 write!(f, "archive tool `{program}` was not found")
             }

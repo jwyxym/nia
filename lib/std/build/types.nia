@@ -47,6 +47,8 @@ pub enum OptimizationMode: i32 {
 pub enum Runtime: i32 {
     Bare = 0,
     Freestanding = 1,
+	/// Linux hosted startup using the platform C runtime.
+	Libc = 2,
     _
 }
 

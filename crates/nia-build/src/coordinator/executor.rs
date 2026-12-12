@@ -1040,6 +1040,7 @@ impl DriverActionExecutor {
         }
 		let mut link_options: LinkOptions = artifact_link_options(&artifact.configuration, *target)
 			.with_static_archives(linker_inputs);
+		link_options.libc_startup = artifact.runtime == Runtime::Libc;
 		let mut native_arguments: Vec<String> = Vec::new();
 		for archive in &native_archives {
 			for path in &archive.library_paths {
@@ -2074,6 +2075,7 @@ fn runtime_tag(runtime: Runtime) -> u8 {
     match runtime {
         Runtime::Bare => 0,
         Runtime::Freestanding => 1,
+		Runtime::Libc => 2,
     }
 }
 

@@ -46,6 +46,24 @@ pub(crate) fn canonicalize_actions(
             });
         }
     }
+	for action in actions.iter() {
+		let unsupported: bool = match &action.kind {
+			ActionKind::CompilerCheck { target, runtime, .. } => {
+				*runtime == Runtime::Libc && target.os() != nia_target::Os::Linux
+			}
+			ActionKind::CompilerEmit { target, artifact, .. } => {
+				target.os() != nia_target::Os::Linux
+					&& artifacts_by_key.get(artifact).is_some_and(|artifact| artifact.runtime == Runtime::Libc)
+			}
+			_ => false,
+		};
+		if unsupported {
+			return Err(PlanError::InvalidCommand {
+				action: action.key.clone(),
+				reason: "the libc runtime is supported only on Linux targets",
+			});
+		}
+	}
     // A CPU level names processors of one architecture, and `native` names
     // the host's processor, so each compiler action's level must describe
     // the target it compiles for. An unset level is resolved per target by

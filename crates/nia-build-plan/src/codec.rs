@@ -367,6 +367,7 @@ impl Writer {
         self.u8(match value {
             Runtime::Bare => 0,
             Runtime::Freestanding => 1,
+			Runtime::Libc => 2,
         });
     }
 
@@ -860,6 +861,7 @@ impl<'a> Reader<'a> {
         match tag {
             0 => Ok(Runtime::Bare),
             1 => Ok(Runtime::Freestanding),
+			2 => Ok(Runtime::Libc),
             _ => Err(PlanCodecError::InvalidTag {
                 kind: "runtime",
                 tag,
