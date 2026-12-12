@@ -107,8 +107,8 @@ CI 额外断言三个消费者均恰好产生一份桥接归档，以覆盖同�
 
 ## 已知限制与评审重点
 
-- 当前 CI 验证矩阵仅 Linux x64；Windows/macOS、Android 和交叉 ABI 尚未验证。
-- 样例覆盖自包含 `no_std` Rust 原生库，不等同于 SQLite 和 Rust std 的跨平台系统链接已验证。
+- 原始 no_std 接入矩阵 Linux x64 全通过；新增真实 SQLite 验证 macOS ARM64 构建与数据库运行通过，Linux x64/AArch64 构建与链接通过但运行失败，Windows x64 原生归档成功但最终 CRT/系统符号链接失败。完整证据和边界见 [SQLite 平台验证报告](SQLite-platform-verification.md)。
+- Linux freestanding startup 不支持实际 SQLite/glibc 产物中的 IRELATIVE 重定位，且没有 hosted libc/TLS 初始化模式；Windows 同样需要完整 SDK/CRT 接入。不要将归档传播成功等同于完整 Rust std runtime 支持。Android、musl 和其余架构尚未验证。
 - 导出步骤实际引用的 Local 子包若不对应某个已解析 manifest package root，当前明确报错，不把外部目录伪装为合法依赖来源。
 - 库搜索路径/原始参数按声明传入，不自动推断 SDK 或 Rust system libraries，也不自动解析 Cargo 输出。
 - 构建依赖程序以用户权限运行；typed argv 和输出事务不等于操作系统沙箱。
