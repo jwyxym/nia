@@ -1,0 +1,242 @@
+/// SQLite with a bundled Rust/C native backend. Text inputs and outputs use UTF-8.
+/// Resources are explicitly owned: do not copy Connection or Statement owners.
+pub module ffi;
+using root::ffi;
+
+pub enum Error {
+	Sqlite(i32),
+	BufferTooSmall(usize),
+	InvalidColumn,
+	NoRow,
+	Closed,
+}
+
+pub enum Step { Row, Done }
+pub enum ColumnType { Integer, Float, Text, Blob, Null }
+pub enum TransactionMode { Deferred, Immediate, Exclusive }
+
+pub struct OpenOptions { flags: i32 }
+pub struct Connection { handle: usize }
+pub struct Statement { handle: usize, row: bool }
+
+fun check(code: i32) Error!() {
+	if code != 0 { return Error::Sqlite(code)!; }
+	!()
+}
+
+fun copyResult(code: i32, count: usize, buffer: &mut [u8]) Error!&[u8] {
+	if code == 18 { return Error::BufferTooSmall(count)!; }
+	check(code).?;
+	!&buffer[0..count]
+}
+
+extend OpenOptions {
+	pub fun readWriteCreate() OpenOptions { .{ flags: 6 } }
+	pub fun readWrite() OpenOptions { .{ flags: 2 } }
+	pub fun readOnly() OpenOptions { .{ flags: 1 } }
+}
+
+extend Connection {
+	/// Opens a UTF-8 filename. URI interpretation is disabled by default.
+	pub fun open(path: &[u8], options: OpenOptions) Error!Connection {
+		let mut handle: usize = 0;
+		check(ffi::sn_open(path.ptr(), path.len(), options.flags, &mut handle)).?;
+		!.{ handle }
+	}
+
+	pub fun memory() Error!Connection {
+		Connection::open(b":memory:", OpenOptions::readWriteCreate())
+	}
+
+	/// Finalize all statements first. BUSY leaves this connection open for retry.
+	pub fun close(&mut self) Error!() {
+		if self.handle == 0 { return !(); }
+		check(ffi::sn_close(self.handle)).?;
+		self.handle = 0;
+		!()
+	}
+
+	fun requireOpen(&self) Error!() {
+		if self.handle == 0 { return Error::Closed!; }
+		!()
+	}
+
+	/// Executes a SQL batch. Use prepare + bind for untrusted values.
+	pub fun execute(&mut self, sql: &[u8]) Error!() {
+		self.requireOpen().?;
+		check(ffi::sn_exec(self.handle, sql.ptr(), sql.len()))
+	}
+
+	/// Exactly one SQL statement; bindings are copied by SQLite.
+	pub fun prepare(&mut self, sql: &[u8]) Error!Statement {
+		self.requireOpen().?;
+		let mut handle: usize = 0;
+		check(ffi::sn_prepare(self.handle, sql.ptr(), sql.len(), &mut handle)).?;
+		!.{ handle, row: false }
+	}
+
+	pub fun busyTimeout(&mut self, milliseconds: i32) Error!() {
+		self.requireOpen().?;
+		check(ffi::sn_busy_timeout(self.handle, milliseconds))
+	}
+
+	pub fun changes(&self) Error!i64 {
+		self.requireOpen().?;
+		!ffi::sn_changes(self.handle)
+	}
+
+	pub fun lastInsertRowId(&self) Error!i64 {
+		self.requireOpen().?;
+		!ffi::sn_last_insert_rowid(self.handle)
+	}
+
+	/// Copies the current connection error; retrieve immediately after failure.
+	pub fun errorMessage(&self, buffer: &mut [u8]) Error!&[u8] {
+		self.requireOpen().?;
+		let mut count: usize = 0;
+		let code: i32 = ffi::sn_error_copy(self.handle, buffer.ptrMut(), buffer.len(), &mut count);
+		copyResult(code, count, buffer)
+	}
+
+	pub fun begin(&mut self, mode: TransactionMode) Error!() {
+		match mode {
+			.Deferred => self.execute(b"BEGIN DEFERRED"),
+			.Immediate => self.execute(b"BEGIN IMMEDIATE"),
+			.Exclusive => self.execute(b"BEGIN EXCLUSIVE"),
+		}
+	}
+
+	pub fun commit(&mut self) Error!() { self.execute(b"COMMIT") }
+	pub fun rollback(&mut self) Error!() { self.execute(b"ROLLBACK") }
+}
+
+extend Statement {
+	fun requireOpen(&self) Error!() {
+		if self.handle == 0 { return Error::Closed!; }
+		!()
+	}
+
+	fun requireColumn(&self, index: i32) Error!() {
+		self.requireOpen().?;
+		if index < 0 or index >= ffi::sn_column_count(self.handle) {
+			return Error::InvalidColumn!;
+		}
+		!()
+	}
+
+	fun requireRow(&self, index: i32) Error!() {
+		self.requireColumn(index).?;
+		if not self.row { return Error::NoRow!; }
+		!()
+	}
+
+	/// Finalize consumes the handle even if SQLite reports the last step error.
+	pub fun finalize(&mut self) Error!() {
+		if self.handle == 0 { return !(); }
+		let handle: usize = self.handle;
+		self.handle = 0;
+		self.row = false;
+		check(ffi::sn_finalize(handle))
+	}
+
+	pub fun step(&mut self) Error!Step {
+		self.requireOpen().?;
+		self.row = false;
+		let code: i32 = ffi::sn_step(self.handle);
+		if code == 100 {
+			self.row = true;
+			return !.Row;
+		}
+		if code == 101 { return !.Done; }
+		Error::Sqlite(code)!
+	}
+
+	/// Reset retains bindings; call clearBindings separately when reusing them.
+	pub fun reset(&mut self) Error!() {
+		self.requireOpen().?;
+		self.row = false;
+		check(ffi::sn_reset(self.handle))
+	}
+
+	pub fun clearBindings(&mut self) Error!() {
+		self.requireOpen().?;
+		check(ffi::sn_clear_bindings(self.handle))
+	}
+
+	/// Parameter indices start at 1; column indices start at 0.
+	pub fun bindNull(&mut self, index: i32) Error!() {
+		self.requireOpen().?;
+		check(ffi::sn_bind_null(self.handle, index))
+	}
+
+	pub fun bindInt(&mut self, index: i32, value: i64) Error!() {
+		self.requireOpen().?;
+		check(ffi::sn_bind_i64(self.handle, index, value))
+	}
+
+	pub fun bindFloat(&mut self, index: i32, value: f64) Error!() {
+		self.requireOpen().?;
+		check(ffi::sn_bind_f64(self.handle, index, value))
+	}
+
+	pub fun bindText(&mut self, index: i32, utf8: &[u8]) Error!() {
+		self.requireOpen().?;
+		check(ffi::sn_bind_text(self.handle, index, utf8.ptr(), utf8.len()))
+	}
+
+	pub fun bindBlob(&mut self, index: i32, bytes: &[u8]) Error!() {
+		self.requireOpen().?;
+		check(ffi::sn_bind_blob(self.handle, index, bytes.ptr(), bytes.len()))
+	}
+
+	pub fun columnCount(&self) Error!i32 {
+		self.requireOpen().?;
+		!ffi::sn_column_count(self.handle)
+	}
+
+	pub fun columnType(&self, index: i32) Error!ColumnType {
+		self.requireRow(index).?;
+		match ffi::sn_column_type(self.handle, index) {
+			1 => !.Integer,
+			2 => !.Float,
+			3 => !.Text,
+			4 => !.Blob,
+			5 => !.Null,
+			_ => Error::Sqlite(21)!,
+		}
+	}
+
+	/// SQLite numeric conversion rules apply; check columnType to distinguish NULL.
+	pub fun columnInt(&self, index: i32) Error!i64 {
+		self.requireRow(index).?;
+		!ffi::sn_column_i64(self.handle, index)
+	}
+
+	pub fun columnFloat(&self, index: i32) Error!f64 {
+		self.requireRow(index).?;
+		!ffi::sn_column_f64(self.handle, index)
+	}
+
+	/// Copies TEXT/BLOB bytes into caller storage. NULL is empty; inspect its type.
+	/// The returned view survives step/reset/finalize because it borrows buffer.
+	pub fun columnBytes(&self, index: i32, buffer: &mut [u8]) Error!&[u8] {
+		self.requireRow(index).?;
+		let mut count: usize = 0;
+		let code: i32 = ffi::sn_column_copy(self.handle, index, buffer.ptrMut(), buffer.len(), &mut count);
+		copyResult(code, count, buffer)
+	}
+
+	pub fun columnName(&self, index: i32, buffer: &mut [u8]) Error!&[u8] {
+		self.requireColumn(index).?;
+		let mut count: usize = 0;
+		let code: i32 = ffi::sn_column_name_copy(self.handle, index, buffer.ptrMut(), buffer.len(), &mut count);
+		copyResult(code, count, buffer)
+	}
+}
+
+/// Copies the bundled SQLite version into caller storage (no NUL terminator).
+pub fun version(buffer: &mut [u8]) Error!&[u8] {
+	let mut count: usize = 0;
+	let code: i32 = ffi::sn_version_copy(buffer.ptrMut(), buffer.len(), &mut count);
+	copyResult(code, count, buffer)
+}

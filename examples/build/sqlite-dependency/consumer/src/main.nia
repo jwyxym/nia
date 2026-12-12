@@ -1,0 +1,120 @@
+using sqlite_nia;
+using std::process;
+using std::slice;
+
+fun require(condition: bool) sqlite_nia::Error!() {
+	if not condition { return sqlite_nia::Error::Sqlite(-1)!; }
+	!()
+}
+
+fun isRow(step: sqlite_nia::Step) bool {
+	match step { .Row => true, .Done => false }
+}
+
+fun values() sqlite_nia::Error!() {
+	let mut db = sqlite_nia::Connection::memory().?;
+	defer _ = db.close();
+	db.execute(b"CREATE TABLE item(id INTEGER PRIMARY KEY, name TEXT, data BLOB, rating REAL, missing TEXT)").?;
+	let mut insert = db.prepare(b"INSERT INTO item(name,data,rating,missing) VALUES(?1,?2,?3,?4)").?;
+	defer _ = insert.finalize();
+	insert.bindText(1, b"hello ' SQLite").?;
+	insert.bindBlob(2, &[0u8, 255u8, 0u8]).?;
+	insert.bindFloat(3, 1.25).?;
+	insert.bindNull(4).?;
+	require(not isRow(insert.step().?)).?;
+	require(db.changes().? == 1 and db.lastInsertRowId().? == 1).?;
+	insert.finalize().?;
+	let mut query = db.prepare(b"SELECT id,name,data,rating,missing FROM item").?;
+	defer _ = query.finalize();
+	let mut buffer: [u8; 64] = [0; 64];
+	require(query.columnCount().? == 5).?;
+	require(query.columnName(1, &mut buffer).?.equals(b"name")).?;
+	require(isRow(query.step().?)).?;
+	require(query.columnInt(0).? == 1).?;
+	require(query.columnBytes(1, &mut buffer).?.equals(b"hello ' SQLite")).?;
+	require(query.columnBytes(2, &mut buffer).?.equals(&[0u8, 255u8, 0u8])).?;
+	require(query.columnFloat(3).? == 1.25).?;
+	match query.columnType(4).? {
+		.Null => {},
+		_ => return sqlite_nia::Error::Sqlite(-1)!,
+	}
+	require(not isRow(query.step().?)).?;
+	query.finalize().?;
+	db.close().?;
+	db.close()
+}
+
+fun transactions() sqlite_nia::Error!() {
+	let mut db = sqlite_nia::Connection::memory().?;
+	defer _ = db.close();
+	db.execute(b"CREATE TABLE item(value INTEGER)").?;
+	db.begin(.Immediate).?;
+	let mut insert = db.prepare(b"INSERT INTO item VALUES(?1)").?;
+	defer _ = insert.finalize();
+	insert.bindInt(1, 99).?;
+	require(not isRow(insert.step().?)).?;
+	insert.finalize().?;
+	db.rollback().?;
+	db.begin(.Deferred).?;
+	db.execute(b"INSERT INTO item VALUES(2)").?;
+	db.commit().?;
+	let mut query = db.prepare(b"SELECT count(*),sum(value) FROM item").?;
+	defer _ = query.finalize();
+	require(isRow(query.step().?)).?;
+	require(query.columnInt(0).? == 1 and query.columnInt(1).? == 2).?;
+	require(not isRow(query.step().?)).?;
+	query.finalize().?;
+	db.close()
+}
+
+fun errors() sqlite_nia::Error!() {
+	let mut db = sqlite_nia::Connection::memory().?;
+	defer _ = db.close();
+	let mut query = db.prepare(b"SELECT 'long text'").?;
+	defer _ = query.finalize();
+	match db.close() {
+		sqlite_nia::Error::Sqlite(code)! => require(code == 5).?,
+		_ => return sqlite_nia::Error::Sqlite(-1)!,
+	}
+	match query.columnInt(0) {
+		sqlite_nia::Error::NoRow! => {},
+		_ => return sqlite_nia::Error::Sqlite(-1)!,
+	}
+	require(isRow(query.step().?)).?;
+	let mut small: [u8; 1] = [0; 1];
+	match query.columnBytes(0, &mut small) {
+		sqlite_nia::Error::BufferTooSmall(required)! => require(required == 9).?,
+		_ => return sqlite_nia::Error::Sqlite(-1)!,
+	}
+	match query.columnInt(5) {
+		sqlite_nia::Error::InvalidColumn! => {},
+		_ => return sqlite_nia::Error::Sqlite(-1)!,
+	}
+	query.finalize().?;
+	query.finalize().?;
+	match query.step() {
+		sqlite_nia::Error::Closed! => {},
+		_ => return sqlite_nia::Error::Sqlite(-1)!,
+	}
+	if db.prepare(b"SELECT 1; SELECT 2") is !extra {
+		let mut unwanted = extra;
+		_ = unwanted.finalize();
+		return sqlite_nia::Error::Sqlite(-1)!;
+	}
+	if db.execute(b"not SQL") is !_ { return sqlite_nia::Error::Sqlite(-1)!; }
+	let mut message: [u8; 256] = [0; 256];
+	require(db.errorMessage(&mut message).?.len() != 0).?;
+	db.close().?;
+	match db.execute(b"SELECT 1") {
+		sqlite_nia::Error::Closed! => !(),
+		_ => sqlite_nia::Error::Sqlite(-1)!,
+	}
+}
+
+pub fun main(init: process::Init) process::ExitCode!() {
+	_ = init;
+	if values() is _! { return process::ExitCode(1)!; }
+	if transactions() is _! { return process::ExitCode(2)!; }
+	if errors() is _! { return process::ExitCode(3)!; }
+	!()
+}

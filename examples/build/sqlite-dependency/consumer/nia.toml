@@ -1,0 +1,11 @@
+[package]
+name = "sqlite_consumer"
+version = "0.1.0"
+protocol-epoch = 4
+
+[[executable]]
+name = "consumer"
+path = "src/main.nia"
+
+[dependencies]
+sqlite_nia = { path = "../sqlite_nia" }
