@@ -1372,10 +1372,10 @@ impl LinkOptions {
             args.push("-rpath".to_string());
             args.push(rpath.clone());
         }
-        for library in &self.libraries {
-            args.push("-l".to_string());
-            args.push(library.name.clone());
-        }
+		for library in &self.libraries {
+			// Darwin requires the library name in the same argument as `-l`.
+			args.push(format!("-l{}", library.name));
+		}
         if target.arch() == Arch::Aarch64 {
             args.push("-adhoc_codesign".to_string());
         }
