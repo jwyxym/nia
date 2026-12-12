@@ -105,6 +105,26 @@ pub fun build(b: &mut build::Build) build::Error!() {
 	if target.name().equals(&"x86_64-unknown-linux") {
 		options = options.withLibraryPaths(&hostPaths[..]);
 	}
+	if target.os().equals(&"macos") {
+		// The full SDK supplies Rust/SQLite symbols absent from Nia's minimal stubs.
+		let mut sdkBytes: [u8; 4096] = [0; 4096];
+		let probeArgs: [&[char]; 3] = [&"--sdk", &"macosx", &"--show-sdk-path"];
+		let output = b.probeCommand(.init(&"xcrun"), &probeArgs[..], &mut sdkBytes).?;
+		let mut length = output.len();
+		while length > 0 and (output[length - 1] == 10 or output[length - 1] == 13) { length -= 1; }
+		let mut sdkChars: [char; 4096] = ['\0'; 4096];
+		let mut index: usize = 0;
+		while index < length {
+			if output[index] > 127 { return .Invalid { operation: .Validate, subject: .Targets }!; }
+			sdkChars[index] = output[index] as char;
+			index += 1;
+		}
+		let linkArguments: [&[char]; 2] = [&"-syslibroot", &sdkChars[0..length]];
+		// exportNativeArchive retains the borrowed SDK arguments before leaving scope.
+		let archive = b.exportNativeArchive(&"sqlite-native", options.withLinkArguments(&linkArguments[..])).?;
+		b.setDefaultStep(archive).?;
+		return !();
+	}
 	let archive = b.exportNativeArchive(&"sqlite-native", options).?;
 	b.setDefaultStep(archive).?;
 	!()
