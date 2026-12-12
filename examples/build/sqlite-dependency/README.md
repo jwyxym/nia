@@ -63,23 +63,23 @@ or guarantee that every listed target has a working native C compiler/SDK.
 ## System-library and SDK risks
 
 The archive includes Rust std and real SQLite C code; it is not freestanding.
-Declared Linux libraries are `dl,pthread,m,rt,util,c,gcc_s`: the first five cover
+Declared Linux libraries are `dl,pthread,m,rt,util,c,gcc_eh,gcc`: the first five cover
 Rust std/SQLite native use, with libc and the unwinder explicit because the
 snapshot retains unwind support. Names and library availability depend on the
 actual Rust/GNU SDK; modern glibc merging some libraries does not make an older
 sysroot compatible. No musl mapping is supplied.
 
-Windows declares `kernel32,advapi32,userenv,ws2_32,bcrypt,ntdll`. Repository linker
-convention translates system libraries to `/DEFAULTLIB:<name>`; it does not
-magically provision the Windows SDK or CRT. Nia's bundled import descriptions
-cover only its own symbols in kernel32/ntdll/bcryptprimitives, not Rust std's
-complete imports. A matching MSVC SDK/UCRT/VCRuntime library search environment
-is still required, and Rust versions may introduce additional dependencies. No
-speculative CRT list or fake personality shim is added.
+Windows additionally declares dynamic `ucrt,vcruntime,msvcrt` and
+`synchronization`. The library probes the target MSVC `LIB` environment and exports
+full SDK/CRT archive paths, not just `/DEFAULTLIB` names that could select Nia's
+minimal builtin import stubs. A matching MSVC SDK/UCRT/VCRuntime environment must
+be provisioned. The consumer selects `runtime = "libc"`, using official
+`mainCRTStartup` and a C ABI main trampoline; no fake CRT aliases are supplied.
 
 macOS declares `System,resolv,iconv`; a compatible Apple SDK and deployment target
 remain necessary. Nia's bundled libSystem stub is not a complete Rust std SDK.
-These lists are reviewed starting points, **not native-link verification**.
+The library obtains the SDK root with a recorded `xcrun` probe and exports it.
+SDK names and target mappings alone are not proof of runtime compatibility.
 
 For Linux-host to aarch64 cross builds only, this fixture explicitly exports
 `/usr/aarch64-linux-gnu/lib` and `/usr/lib/gcc-cross/aarch64-linux-gnu/13` as library
@@ -99,6 +99,12 @@ There is no std::test dependency. Helpers return `sqlite_nia::Error!()` and main
 catches failures: exit 1 = values, 2 = transactions, 3 = errors; success = 0.
 Resources have deferred fallback cleanup and explicitly checked normal teardown.
 
+On Linux and Windows, add `runtime = "libc"` to the `[[executable]]` entry
+before building: Rust std requires hosted CRT initialization, not Nia's default
+freestanding startup. The CI verifier applies this explicit manifest setting to
+the isolated consumer without adding a build script. Linux resolves the matching
+GNU target compiler (`NIA_TARGET_CC` can select it explicitly) and uses its CRT.
+
 With a matching built Nia installation, Cargo, Rust target, C compiler and SDK
 already provisioned, commands to run manually from `consumer/` are:
 
@@ -109,8 +115,9 @@ nia build run-consumer
 nia build consumer --target aarch64-unknown-linux
 ```
 
-**Not verified while adding this fixture:** no cargo build/test/fmt, package
-manager, Nia build or executable run was performed. Source snapshots and hashes
-were checked, and the new script was reviewed against the current std::build API.
-Host linking, cross linking, SDK completeness and runtime exit status still need
-real CI results; the presence of mappings is not evidence those checks passed.
+Actual CI evidence and remaining platform limitations are tracked in
+[the platform report](../../../SQLite-platform-verification.md). Local validation
+is limited to `cargo check` and static checks; compiler builds, native builds and
+SQLite execution are performed in authorized GitHub Actions runs. Linux x64 and
+Linux-to-AArch64 hosted execution passed in run 48937647077; the complete platform
+matrix must also pass before declaring cross-platform support complete.

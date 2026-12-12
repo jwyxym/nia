@@ -64,7 +64,7 @@ _ = b.exportNativeArchive("native-export",
 - 含原生输入的 dry-run 保守报告不可缓存，不打开尚未生成的归档，也不运行已声明的原生构建命令。
 - 依赖脚本在根 configure cache 命中时仍重新配置；其配置结果不冒充根包的相对路径 observation。
 - build runner key 加入脚本所属包源码 fingerprint，覆盖本包 helper module 的修改。
-- build-plan magic 从 `NIA-PLN\x05` 更新为 `NIA-PLN\x06`，拒绝混用旧格式；没有变更整个工具链 protocol epoch。
+- build-plan magic 从 `NIA-PLN\x05` 经 native exports 的 `\x06` 更新至 hosted runtime 的 `NIA-PLN\x07`，拒绝混用旧格式；整个工具链 protocol epoch 仍为 4，编译器与 std 资源需配套更新。
 
 ## 样例及验证设计
 
@@ -107,8 +107,8 @@ CI 额外断言三个消费者均恰好产生一份桥接归档，以覆盖同�
 
 ## 已知限制与评审重点
 
-- 原始 no_std 接入矩阵 Linux x64 全通过；新增真实 SQLite 验证 macOS ARM64 构建与数据库运行通过，Linux x64/AArch64 构建与链接通过但运行失败，Windows x64 原生归档成功但最终 CRT/系统符号链接失败。完整证据和边界见 [SQLite 平台验证报告](SQLite-platform-verification.md)。
-- Linux freestanding startup 不支持实际 SQLite/glibc 产物中的 IRELATIVE 重定位，且没有 hosted libc/TLS 初始化模式；Windows 同样需要完整 SDK/CRT 接入。不要将归档传播成功等同于完整 Rust std runtime 支持。Android、musl 和其余架构尚未验证。
+- 真实 SQLite 完整矩阵已全绿：[Actions 48937646982](https://github.com/jwyxym/nia/actions/runs/48937646982)，验证提交 `493c673`。Linux x64、Linux→AArch64/QEMU、Windows x64、macOS ARM64 均通过原生构建、最终链接、数据库操作和 dry-run 验证。完整证据见 [SQLite 平台验证报告](SQLite-platform-verification.md)。
+- 为修复实际运行失败，新增显式 `runtime="libc"`：Linux 使用目标 GNU CRT，Windows 使用官方 MSVC mainCRTStartup，保持 freestanding 默认不变。Windows 库侧导出完整 SDK/动态 CRT。未伪造初始化符号、未修改 SQLite Rust unwind。hosted 最终链接缓存暂时保守禁用；Android、musl 和其余架构尚未验证。
 - 导出步骤实际引用的 Local 子包若不对应某个已解析 manifest package root，当前明确报错，不把外部目录伪装为合法依赖来源。
 - 库搜索路径/原始参数按声明传入，不自动推断 SDK 或 Rust system libraries，也不自动解析 Cargo 输出。
 - 构建依赖程序以用户权限运行；typed argv 和输出事务不等于操作系统沙箱。
