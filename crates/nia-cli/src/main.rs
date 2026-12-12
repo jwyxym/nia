@@ -275,6 +275,7 @@ impl RuntimeMode {
         match self {
             Self::Bare => Ok(RuntimeSpec::Bare),
             Self::Freestanding => RuntimeSpec::freestanding(toolchain, toolchain.artifact_target()),
+			Self::Libc => RuntimeSpec::libc(toolchain, toolchain.artifact_target()),
         }
     }
 }
@@ -1298,7 +1299,7 @@ fn run_emit_obj(entry: &SourceEntry, options: EmitObjOptions, context: EmitConte
 fn run_emit_exe(entry: &SourceEntry, options: EmitExeOptions, context: EmitContext) -> ExitCode {
     let format = context.settings.diagnostics_format;
     let Some(runtime) =
-        entry.resolve_runtime(RuntimeMode::Freestanding, &context.toolchain, format)
+        entry.resolve_runtime(options.runtime, &context.toolchain, format)
     else {
         return ExitCode::FAILURE;
     };

@@ -1,4 +1,5 @@
 pub(root) module freestanding;
+pub(root) module libc;
 @[if os == "linux" and arch == "x86_64"]
 using root::start::freestanding::linux::x86_64;
 @[if os == "linux" and arch == "x86"]

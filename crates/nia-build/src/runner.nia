@@ -315,6 +315,7 @@ fun declareManifestArtifact(
     let runtime = match cursor.byte().? {
         0 => build::Runtime::Bare,
         1 => build::Runtime::Freestanding,
+		2 => build::Runtime::Libc,
         _ => return build::Error::Invalid {
             operation: build::ErrorOperation::Validate,
             subject: build::ErrorSubject::RunnerConfiguration,

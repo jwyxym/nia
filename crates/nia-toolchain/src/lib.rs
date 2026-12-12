@@ -131,6 +131,15 @@ impl RuntimeExport {
     }
 }
 
+/// Process initialization contract supplied by a source runtime.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RuntimeKind {
+	/// Nia owns process startup and any image self-relocation.
+	Freestanding,
+	/// The target C runtime initializes the process before calling Nia `main`.
+	Libc,
+}
+
 /// Validated private source package implementing executable startup.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SourceRuntimeSpec {
@@ -138,9 +147,15 @@ pub struct SourceRuntimeSpec {
     entry_point: RuntimeEntryPoint,
     required_exports: Vec<RuntimeExport>,
     target: TargetConfig,
+	kind: RuntimeKind,
 }
 
 impl SourceRuntimeSpec {
+	/// Identifies who owns process initialization and image relocation.
+	pub fn kind(&self) -> RuntimeKind {
+		self.kind
+	}
+
     /// The runtime source package.
     pub fn package(&self) -> &ToolchainPackage {
         &self.package
@@ -194,6 +209,35 @@ impl RuntimeSpec {
             Self::Source(runtime) => Some(runtime),
         }
     }
+
+	/// Builds Linux startup entered by the target libc CRT after TLS/IFUNC setup.
+	pub fn libc(
+		toolchain: &ToolchainLayout,
+		target: &TargetConfig,
+	) -> Result<Self, RuntimeSpecError> {
+		Self::libc_from_package(toolchain.freestanding_runtime_package(), target)
+	}
+
+	/// Builds libc startup from an already validated runtime package.
+	pub fn libc_from_package(
+		package: &ToolchainPackage,
+		target: &TargetConfig,
+	) -> Result<Self, RuntimeSpecError> {
+		if !matches!((target.os(), target.arch()), (Os::Linux, Arch::X86_64 | Arch::Aarch64)) {
+			return Err(RuntimeSpecError::UnsupportedTarget(*target));
+		}
+		Ok(Self::Source(Box::new(SourceRuntimeSpec {
+			package: package.clone(),
+			entry_point: RuntimeEntryPoint {
+				module_identity: package.identity("start/libc/linux.nia"),
+				definition_name: "main".to_string(),
+				linker_symbol: "main".to_string(),
+			},
+			required_exports: vec![RuntimeExport::new(package.identity("builtins/trap.nia"), TRAP_REPORT_SYMBOL)],
+			target: *target,
+			kind: RuntimeKind::Libc,
+		})))
+	}
 
     /// Builds the freestanding runtime shipped by `toolchain` for `target`.
     pub fn freestanding(
@@ -268,6 +312,7 @@ impl RuntimeSpec {
             },
             required_exports: required_exports.into_iter().collect(),
             target: *target,
+			kind: RuntimeKind::Freestanding,
         })))
     }
 

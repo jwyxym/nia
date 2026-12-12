@@ -173,6 +173,12 @@ pub(crate) struct CompilerEmitCacheIdentityInput<'a> {
 
 impl CompilerEmitCacheIdentity {
     pub(crate) fn new(input: CompilerEmitCacheIdentityInput<'_>) -> Option<Self> {
+		// Hosted links depend on externally discovered CRT objects and libc.
+		// Until those SDK inputs have complete identities, never reuse a final
+		// libc product; source checking and compiler caches remain available.
+		if input.runtime == crate::Runtime::Libc {
+			return None;
+		}
         let compiler = CompilerCheckCacheIdentity::new(CompilerCheckCacheIdentityInput {
             action: input.action,
             module: input.module,
@@ -635,7 +641,7 @@ fn decode_entry(encoded: &[u8]) -> Option<DecodedEntry> {
     let profile = read_tag(&mut cursor, 2)?;
     let compilation_mode = read_tag(&mut cursor, 2)?;
     let optimization = read_tag(&mut cursor, 6)?;
-    let runtime = read_tag(&mut cursor, 2)?;
+    let runtime = read_tag(&mut cursor, 3)?;
     let configuration = read_bytes(&mut cursor, encoded.len())?;
     let source_len = usize::try_from(read_u64(&mut cursor)?).ok()?;
     (source_len <= encoded.len()).then_some(())?;
@@ -830,6 +836,7 @@ fn artifact_identity(artifact: &PlanArtifact) -> Vec<u8> {
     encoded.push(match artifact.runtime {
         crate::Runtime::Bare => 0,
         crate::Runtime::Freestanding => 1,
+		crate::Runtime::Libc => 2,
     });
     encoded.push(match artifact.configuration.linkage {
         crate::ArtifactLinkage::Static => 0,

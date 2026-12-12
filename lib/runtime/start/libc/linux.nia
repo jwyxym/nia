@@ -1,0 +1,14 @@
+// The target CRT owns `_start` and calls this only after __libc_start_main
+// has initialized TLS, libc and IFUNC relocations. Never self-relocate here.
+using root::main::callUserMain;
+using std::process;
+
+pub extern fun main(argc: i32, argv: &&u8, envp: &&u8) i32 {
+	if argc < 0 {
+		return 127;
+	}
+	let init: process::Init = process::Init::init(argc as usize, argv, envp);
+	let code: process::ExitCode = callUserMain(init);
+	// Returning through libc preserves normal C process teardown.
+	code.code()
+}

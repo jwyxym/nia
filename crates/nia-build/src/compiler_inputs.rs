@@ -148,6 +148,7 @@ pub fn runtime_spec(
     match runtime {
         Runtime::Bare => Ok(RuntimeSpec::Bare),
         Runtime::Freestanding => RuntimeSpec::freestanding(toolchain, target),
+		Runtime::Libc => RuntimeSpec::libc(toolchain, target),
     }
 }
 

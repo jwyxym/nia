@@ -2950,6 +2950,7 @@ fn runtime_name(value: Runtime) -> &'static str {
     match value {
         Runtime::Bare => "bare",
         Runtime::Freestanding => "freestanding",
+		Runtime::Libc => "libc",
     }
 }
 

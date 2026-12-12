@@ -295,6 +295,8 @@ pub enum Runtime {
     Bare,
     /// Freestanding runtime support is linked.
     Freestanding,
+	/// Linux hosted startup using the platform C runtime.
+	Libc,
 }
 
 /// Whether a compilation includes test-only source.

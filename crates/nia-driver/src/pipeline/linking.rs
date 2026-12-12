@@ -15,6 +15,7 @@ use super::output::{
 };
 use super::*;
 use nia_linker::{ArchiveOptions, LinkOptions, LinkerFlavor, SystemImportLibrary};
+use nia_toolchain::RuntimeKind;
 
 const MAX_TOOL_OUTPUT_BYTES: usize = 16 * 1024;
 // Keep enough headroom for the executable path and Windows' command-line
@@ -268,7 +269,11 @@ impl Driver {
         let timings = request.check.timings;
         let runtime = request.check.runtime.clone();
         if let Some(runtime) = runtime.source() {
-            request.link_options.entry = Some(runtime.entry_point().linker_symbol().to_owned());
+			if runtime.kind() == RuntimeKind::Libc {
+				request.link_options.libc_startup = true;
+			} else {
+				request.link_options.entry = Some(runtime.entry_point().linker_symbol().to_owned());
+			}
         }
         let preserved_symbols = runtime
             .source()

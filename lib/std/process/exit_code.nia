@@ -11,6 +11,13 @@ using root::test;
 using types::{Error, ExitCode, SpawnError, SystemError};
 using io::DebugError;
 
+extend ExitCode {
+	/// Returns the C ABI process status without terminating the process.
+	pub fun code(self) i32 {
+		self.0
+	}
+}
+
 extend test::Error : builtin::IntoError[ExitCode] {
     const fun intoError(self) ExitCode {
         match self {
