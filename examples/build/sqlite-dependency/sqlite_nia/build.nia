@@ -64,7 +64,8 @@ pub fun build(b: &mut build::Build) build::Error!() {
 		build::SystemLibrary::init(&"rt", .Default),
 		build::SystemLibrary::init(&"util", .Default),
 		build::SystemLibrary::init(&"c", .Default),
-		build::SystemLibrary::init(&"gcc_s", .Default),
+		build::SystemLibrary::init(&"gcc_eh", .Static),
+		build::SystemLibrary::init(&"gcc", .Static),
 	];
 	let windowsLibraries = [
 		build::SystemLibrary::init(&"kernel32", .Default),
@@ -99,6 +100,10 @@ pub fun build(b: &mut build::Build) build::Error!() {
 		and not target.equals(b.hostTarget())
 	{
 		options = options.withLibraryPaths(&crossPaths[..]);
+	}
+	let hostPaths: [&[char]; 1] = [&"/usr/lib/gcc/x86_64-linux-gnu/13"];
+	if target.name().equals(&"x86_64-unknown-linux") {
+		options = options.withLibraryPaths(&hostPaths[..]);
 	}
 	let archive = b.exportNativeArchive(&"sqlite-native", options).?;
 	b.setDefaultStep(archive).?;
