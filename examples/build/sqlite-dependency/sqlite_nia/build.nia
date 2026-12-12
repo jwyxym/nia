@@ -1,5 +1,6 @@
 using std::build;
 using std::slice;
+using std::unicode;
 
 // Returned views must borrow static storage, never function-local literals.
 static cargoLinuxX64: [char; 24] = "x86_64-unknown-linux-gnu";
@@ -116,7 +117,11 @@ pub fun build(b: &mut build::Build) build::Error!() {
 		let mut index: usize = 0;
 		while index < length {
 			if output[index] > 127 { return .Invalid { operation: .Validate, subject: .Targets }!; }
-			sdkChars[index] = output[index] as char;
+			let decoded = match unicode::decodeUtf8First(&output[index..length]) {
+				!value => value,
+				_! => return .Invalid { operation: .Validate, subject: .Targets }!,
+			};
+			sdkChars[index] = decoded.scalar();
 			index += 1;
 		}
 		let linkArguments: [&[char]; 2] = [&"-syslibroot", &sdkChars[0..length]];
