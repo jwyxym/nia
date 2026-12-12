@@ -18,7 +18,9 @@ try {
 	Copy-Item "$llvm/bin/ld.lld$suffix" "$run/toolchain/libexec/ld.lld$suffix"
 	# Keep the unmodified Rust snapshot outside the Nia Cargo workspace:
 	# Cargo otherwise inherits the compiler checkout's workspace/configuration.
-	$example = Join-Path ([IO.Path]::GetTempPath()) ('nia-sqlite-' + [guid]::NewGuid().ToString('N'))
+	# Keep staged Cargo paths below legacy MSVC MAX_PATH as well.
+	$tempRoot = if ($IsWindows) { [IO.Path]::GetPathRoot($repo) } else { [IO.Path]::GetTempPath() }
+	$example = Join-Path $tempRoot ('ns-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
 	Copy-Item "$repo/examples/build/sqlite-dependency" $example -Recurse
 	Write-Host "Isolated SQLite source: $example"
 	$compiler = "$run/toolchain/bin/nia$suffix"
