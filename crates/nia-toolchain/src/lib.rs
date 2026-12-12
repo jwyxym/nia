@@ -210,7 +210,7 @@ impl RuntimeSpec {
         }
     }
 
-	/// Builds Linux startup entered by the target libc CRT after TLS/IFUNC setup.
+	/// Builds startup entered by the target C runtime after process initialization.
 	pub fn libc(
 		toolchain: &ToolchainLayout,
 		target: &TargetConfig,
@@ -223,13 +223,13 @@ impl RuntimeSpec {
 		package: &ToolchainPackage,
 		target: &TargetConfig,
 	) -> Result<Self, RuntimeSpecError> {
-		if !matches!((target.os(), target.arch()), (Os::Linux, Arch::X86_64 | Arch::Aarch64)) {
+		if !matches!((target.os(), target.arch()), (Os::Linux | Os::Windows, Arch::X86_64 | Arch::Aarch64)) {
 			return Err(RuntimeSpecError::UnsupportedTarget(*target));
 		}
 		Ok(Self::Source(Box::new(SourceRuntimeSpec {
 			package: package.clone(),
 			entry_point: RuntimeEntryPoint {
-				module_identity: package.identity("start/libc/linux.nia"),
+				module_identity: package.identity(&format!("start/libc/{}.nia", target.os().name())),
 				definition_name: "main".to_string(),
 				linker_symbol: "main".to_string(),
 			},

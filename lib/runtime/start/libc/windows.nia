@@ -1,0 +1,14 @@
+// The SDK CRT's mainCRTStartup initializes the security cookie, VCRT/UCRT,
+// TLS and C initializers before calling this narrow C main. Returning lets
+// the CRT run normal termination; no freestanding Nia startup participates.
+using root::main::callUserMain;
+using std::process;
+
+pub extern fun main(argc: i32, argv: &&u8, envp: &&u8) i32 {
+	if argc < 0 {
+		return 127;
+	}
+	let init: process::Init = process::Init::init(argc as usize, argv, envp);
+	let code: process::ExitCode = callUserMain(init);
+	code.code()
+}
