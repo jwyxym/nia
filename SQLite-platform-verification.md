@@ -53,6 +53,10 @@ Nia 自带的 Windows import 描述只覆盖自身 freestanding runtime 使用�
 - Linux static link 不可直接使用 `gcc_s`：样例改为静态 GCC unwind 库和显式目标库搜索路径。
 - Windows/macOS/Linux 工具链分别精确缓存；不会跨宿主平台错误复用。首次构建已成功保存各平台缓存。
 
+## 最终复核
+
+[最终四平台运行 48928887965](https://github.com/jwyxym/nia/actions/runs/48928887965) 已全部结束：macOS ARM64 成功；Linux x64/AArch64 仍为相同启动失败；Windows 仍为相同 CRT/系统符号链接失败。该轮复用了各宿主 LLVM 缓存，没有重新编译 LLVM。验证提交 `fffa18d`，后续仅修改本报告与 PR 说明。
+
 ## 后续建议
 
 1. 为 Linux 设计显式 libc-hosted runtime，正确处理目标 CRT、TLS、IFUNC、libc init 与退出；保持 freestanding 默认和语言错误语义不变。
