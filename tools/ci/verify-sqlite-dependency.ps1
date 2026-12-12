@@ -16,9 +16,13 @@ try {
 	Copy-Item "$repo/lib" "$run/toolchain/lib" -Recurse
 	Copy-Item $binary "$run/toolchain/bin/nia$suffix"
 	Copy-Item "$llvm/bin/ld.lld$suffix" "$run/toolchain/libexec/ld.lld$suffix"
-	Copy-Item "$repo/examples/build/sqlite-dependency" "$run/example" -Recurse
+	# Keep the unmodified Rust snapshot outside the Nia Cargo workspace:
+	# Cargo otherwise inherits the compiler checkout's workspace/configuration.
+	$example = Join-Path ([IO.Path]::GetTempPath()) ('nia-sqlite-' + [guid]::NewGuid().ToString('N'))
+	Copy-Item "$repo/examples/build/sqlite-dependency" $example -Recurse
+	Write-Host "Isolated SQLite source: $example"
 	$compiler = "$run/toolchain/bin/nia$suffix"
-	$consumer = "$run/example/consumer"
+	$consumer = "$example/consumer"
 	if (Test-Path "$consumer/build.nia") { throw 'Consumer must not have build.nia.' }
 	$global = @('--resource-root', "$run/toolchain/lib")
 	if ($Target) { $global += @('--target', $Target) }
