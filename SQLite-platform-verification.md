@@ -11,7 +11,7 @@
 | Windows x86_64 | 通过 | 通过 | **通过** | sqlite-dependency-windows-x64 |
 | macOS ARM64 | 通过 | 通过 | **通过** | sqlite-dependency-macos-arm64 |
 
-Linux 双架构另有独立全绿复核：[Actions 48937647077](https://github.com/jwyxym/nia/actions/runs/48937647077)。完整平台轮次复用了各宿主 LLVM 缓存，没有重新编译 LLVM。
+Linux 双架构另有独立全绿复核：[Actions 48937647077](https://github.com/jwyxym/nia/actions/runs/48937647077)。默认 freestanding 原生依赖 direct/transitive/diamond 样例也在 [回归 Actions 48939196334](https://github.com/jwyxym/nia/actions/runs/48939196334) 全部通过。完整平台与回归轮次均复用了 LLVM 缓存，没有重新编译 LLVM。
 
 ## 范围与验证内容
 
