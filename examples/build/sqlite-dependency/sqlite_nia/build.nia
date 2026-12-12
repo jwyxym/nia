@@ -1,3 +1,4 @@
+using std::ascii;
 using std::build;
 using std::slice;
 using std::unicode;
@@ -15,6 +16,18 @@ static archiveWindowsX64: [char; 58] = "cargo/x86_64-pc-windows-msvc/release/sql
 static archiveWindowsArm64: [char; 59] = "cargo/aarch64-pc-windows-msvc/release/sqlite_nia_native.lib";
 static archiveMacosX64: [char; 56] = "cargo/x86_64-apple-darwin/release/libsqlite_nia_native.a";
 static archiveMacosArm64: [char; 57] = "cargo/aarch64-apple-darwin/release/libsqlite_nia_native.a";
+
+// These names are borrowed by the Windows raw-argument construction below.
+static windowsKernel32: [char; 12] = "kernel32.lib";
+static windowsAdvapi32: [char; 12] = "advapi32.lib";
+static windowsUserenv: [char; 11] = "userenv.lib";
+static windowsWs2: [char; 10] = "ws2_32.lib";
+static windowsBcrypt: [char; 10] = "bcrypt.lib";
+static windowsNtdll: [char; 9] = "ntdll.lib";
+static windowsSynchronization: [char; 19] = "synchronization.lib";
+static windowsUcrt: [char; 8] = "ucrt.lib";
+static windowsVcruntime: [char; 13] = "vcruntime.lib";
+static windowsMsvcrt: [char; 10] = "msvcrt.lib";
 
 // Nia's canonical Linux/macOS names are not Cargo target triples.
 fun cargoTarget(target: build::TargetView) build::Error!&[char] {
@@ -35,6 +48,37 @@ fun archivePath(target: build::TargetView) build::Error!build::BuildPathView {
 	if target.name().equals(&"x86_64-apple-macos") { return !.init(archiveMacosX64); }
 	if target.name().equals(&"aarch64-apple-macos") { return !.init(archiveMacosArm64); }
 	.Invalid { operation: .Validate, subject: .Targets }!
+}
+
+// Decode into caller-owned storage: probe bytes are UTF-8, Nia paths are chars.
+fun decodePath(bytes: &[u8], storage: &mut [char]) build::Error!usize {
+	let mut byteIndex: usize = 0;
+	let mut charIndex: usize = 0;
+	while byteIndex < bytes.len() {
+		if charIndex == storage.len() { return .Invalid { operation: .Validate, subject: .Targets }!; }
+		let decoded = match unicode::decodeUtf8First(&bytes[byteIndex..]) {
+			!value => value,
+			_! => return .Invalid { operation: .Validate, subject: .Targets }!,
+		};
+		if decoded.scalar() == '\0' { return .Invalid { operation: .Validate, subject: .Targets }!; }
+		storage[charIndex] = decoded.scalar();
+		charIndex += 1;
+		byteIndex += decoded.byteLen();
+	}
+	!charIndex
+}
+
+// MSVC LIB uses backslashes, but accepts forward slashes and mixed case too.
+fun pathEndsWith(path: &[char], suffix: &[char]) bool {
+	if path.len() < suffix.len() { return false; }
+	let offset = path.len() - suffix.len();
+	let mut index: usize = 0;
+	while index < suffix.len() {
+		let actual = path[offset + index].toAsciiLowercase();
+		if actual != suffix[index] and not (actual == '\\' and suffix[index] == '/') { return false; }
+		index += 1;
+	}
+	true
 }
 
 pub fun build(b: &mut build::Build) build::Error!() {
@@ -75,6 +119,11 @@ pub fun build(b: &mut build::Build) build::Error!() {
 		build::SystemLibrary::init(&"ws2_32", .Default),
 		build::SystemLibrary::init(&"bcrypt", .Default),
 		build::SystemLibrary::init(&"ntdll", .Default),
+		// Rust's MSVC std staticlib uses the dynamic CRT, not libcmt/libucrt.
+		build::SystemLibrary::init(&"ucrt", .Default),
+		build::SystemLibrary::init(&"vcruntime", .Default),
+		build::SystemLibrary::init(&"msvcrt", .Default),
+		build::SystemLibrary::init(&"synchronization", .Default),
 	];
 	let macosLibraries = [
 		build::SystemLibrary::init(&"System", .Default),
@@ -106,6 +155,74 @@ pub fun build(b: &mut build::Build) build::Error!() {
 	if target.name().equals(&"x86_64-unknown-linux") {
 		options = options.withLibraryPaths(&hostPaths[..]);
 	}
+	if target.os().equals(&"windows") {
+		// CI initializes the target MSVC environment. Record LIB as a configure
+		// observation instead of assuming a particular VS/Windows SDK version.
+		let libBytes = match b.probeEnv(&"LIB").? {
+			?value => value,
+			null => return .Invalid { operation: .Validate, subject: .Targets }!,
+		};
+		let mut libChars: [char; 32768] = ['\0'; 32768];
+		let libLength = decodePath(libBytes, &mut libChars[..]).?;
+		let mut libraryPaths: [&[char]; 128] = [&libChars[0..0]; 128];
+		let mut pathCount: usize = 0;
+		let mut sdkPath = &libChars[0..0];
+		let mut ucrtPath = &libChars[0..0];
+		let mut vcPath = &libChars[0..0];
+		let arm64 = target.arch().equals(&"aarch64");
+		let mut start: usize = 0;
+		while start < libLength {
+			let mut end = start;
+			while end < libLength and libChars[end] != ';' { end += 1; }
+			let next = end + 1;
+			while start < end and (libChars[start] == ' ' or libChars[start] == '"') { start += 1; }
+			while end > start and (libChars[end - 1] == ' ' or libChars[end - 1] == '"' or libChars[end - 1] == '\\' or libChars[end - 1] == '/') { end -= 1; }
+			if start < end {
+				if pathCount == libraryPaths.len() { return .Invalid { operation: .Validate, subject: .Targets }!; }
+				let directory = &libChars[start..end];
+				libraryPaths[pathCount] = directory;
+				pathCount += 1;
+				if pathEndsWith(directory, if arm64 { &"/um/arm64" } else { &"/um/x64" }) { sdkPath = directory; }
+				if pathEndsWith(directory, if arm64 { &"/ucrt/arm64" } else { &"/ucrt/x64" }) { ucrtPath = directory; }
+				if pathEndsWith(directory, if arm64 { &"/lib/arm64" } else { &"/lib/x64" }) { vcPath = directory; }
+			}
+			start = next;
+		}
+		if sdkPath.len() == 0 or ucrtPath.len() == 0 or vcPath.len() == 0 {
+			return .Invalid { operation: .Validate, subject: .Targets }!;
+		}
+		// Nia supplies minimal builtin import libraries with these same names.
+		// Full SDK archives must also be explicit inputs: /DEFAULTLIB alone can
+		// select the builtin subset and leave Rust std/SQLite imports unresolved.
+		let names: [&[char]; 10] = [
+			windowsKernel32, windowsAdvapi32, windowsUserenv, windowsWs2,
+			windowsBcrypt, windowsNtdll, windowsSynchronization,
+			windowsUcrt, windowsVcruntime, windowsMsvcrt,
+		];
+		let mut fullPaths: [char; 32768] = ['\0'; 32768];
+		let mut linkArguments: [&[char]; 10] = [&fullPaths[0..0]; 10];
+		let mut cursor: usize = 0;
+		let mut index: usize = 0;
+		while index < names.len() {
+			let directory = if index == 7 { ucrtPath } else if index >= 8 { vcPath } else { sdkPath };
+			let name = names[index];
+			let begin = cursor;
+			if directory.len() + 1 + name.len() > fullPaths.len() - cursor {
+				return .Invalid { operation: .Validate, subject: .Targets }!;
+			}
+			for &character in directory { fullPaths[cursor] = character; cursor += 1; }
+			fullPaths[cursor] = '/'; cursor += 1;
+			for &character in name { fullPaths[cursor] = character; cursor += 1; }
+			linkArguments[index] = &fullPaths[begin..cursor];
+			index += 1;
+		}
+		// Options borrow all local slices; export retains them while still live.
+		let archive = b.exportNativeArchive(&"sqlite-native", options
+			.withLibraryPaths(&libraryPaths[0..pathCount])
+			.withLinkArguments(&linkArguments[..])).?;
+		b.setDefaultStep(archive).?;
+		return !();
+	}
 	if target.os().equals(&"macos") {
 		// The full SDK supplies Rust/SQLite symbols absent from Nia's minimal stubs.
 		let mut sdkBytes: [u8; 4096] = [0; 4096];
@@ -114,17 +231,8 @@ pub fun build(b: &mut build::Build) build::Error!() {
 		let mut length = output.len();
 		while length > 0 and (output[length - 1] == 10 or output[length - 1] == 13) { length -= 1; }
 		let mut sdkChars: [char; 4096] = ['\0'; 4096];
-		let mut index: usize = 0;
-		while index < length {
-			if output[index] > 127 { return .Invalid { operation: .Validate, subject: .Targets }!; }
-			let decoded = match unicode::decodeUtf8First(&output[index..length]) {
-				!value => value,
-				_! => return .Invalid { operation: .Validate, subject: .Targets }!,
-			};
-			sdkChars[index] = decoded.scalar();
-			index += 1;
-		}
-		let linkArguments: [&[char]; 2] = [&"-syslibroot", &sdkChars[0..length]];
+		let charLength = decodePath(&output[0..length], &mut sdkChars[..]).?;
+		let linkArguments: [&[char]; 2] = [&"-syslibroot", &sdkChars[0..charLength]];
 		// exportNativeArchive retains the borrowed SDK arguments before leaving scope.
 		let archive = b.exportNativeArchive(&"sqlite-native", options.withLinkArguments(&linkArguments[..])).?;
 		b.setDefaultStep(archive).?;

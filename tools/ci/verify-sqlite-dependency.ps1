@@ -25,6 +25,11 @@ try {
 	Write-Host "Isolated SQLite source: $example"
 	$compiler = "$run/toolchain/bin/nia$suffix"
 	$consumer = "$example/consumer"
+	if ($IsLinux) {
+		# Explicit hosted runtime selection is consumer configuration, not a build script.
+		$manifest = Get-Content "$consumer/nia.toml" -Raw
+		$manifest.Replace('path = "src/main.nia"', "path = `"src/main.nia`"`nruntime = `"libc`"") | Set-Content "$consumer/nia.toml" -Encoding utf8
+	}
 	if (Test-Path "$consumer/build.nia") { throw 'Consumer must not have build.nia.' }
 	$global = @('--resource-root', "$run/toolchain/lib")
 	if ($Target) { $global += @('--target', $Target) }
