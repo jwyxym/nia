@@ -48,6 +48,11 @@ try {
 	$archives = @(Get-ChildItem "$consumer/build/out" -Recurse -File | Where-Object Name -in @('libsqlite_nia_native.a', 'sqlite_nia_native.lib'))
 	if ($archives.Count -ne 1) { throw "Expected one SQLite archive, found $($archives.Count)." }
 	Invoke-Nia 'repeat-build' @('build', 'consumer', '--root', $consumer, '--print-cache')
+	if ($IsLinux) {
+		# Preserve ELF relocations/TLS evidence even when startup traps before main.
+		& readelf --headers --program-headers --relocs "$consumer/build/out/consumer" 2>&1 | Out-File "$run/elf-startup.log"
+		if ($LASTEXITCODE -ne 0) { throw 'ELF inspection failed.' }
+	}
 	if ($Cross) {
 		$executables = @(Get-ChildItem "$consumer/build/out" -Recurse -File | Where-Object Name -eq 'consumer')
 		if ($executables.Count -ne 1) { throw 'Expected one cross executable.' }
