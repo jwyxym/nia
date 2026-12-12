@@ -263,22 +263,29 @@ target. Executables also support:
 
 Object files and static archives do not select a runtime.
 
-### Linux Hosted Startup
+### Hosted C Runtime Startup
 
-Select `withRuntime(build::Runtime::Libc)` on an executable to use Linux
+Select `withRuntime(build::Runtime::Libc)` on an executable to use
 hosted startup through the platform C runtime. The equivalent manifest setting
 is `runtime = "libc"` in an `[[executable]]` or `[[test]]` table; direct compiler
 invocations accept `nia emit --exe src/main.nia --runtime libc`.
 Omitting the selection still uses `Freestanding` for executables and test
 suites. `Bare` continues to mean that the program provides its own entry point.
 
-`Libc` is supported only for Linux targets; selecting it for another operating
-system is an error, not a fallback to freestanding startup. It requires a
-matching Linux C toolchain/SDK, including the C runtime startup objects and
-libraries for the selected target and linkage form. Cross-compilation requires
-the corresponding target SDK; Nia does not supply a system libc. Runtime
-selection and `withLinkage` remain independent: choose the linkage form and
-provide its platform resources explicitly as needed.
+`Libc` supports Linux and Windows x86_64/AArch64 targets; unsupported targets
+produce an error, not a fallback to freestanding startup. Linux requires a
+matching GNU target C toolchain/SDK, including CRT startup objects and libraries
+for the selected linkage form. `NIA_TARGET_CC` explicitly selects the target GCC;
+a cross build never silently uses a host compiler of the wrong target. Windows
+uses the official `mainCRTStartup` entry from MSVC's runtime and requires matching
+SDK/CRT libraries and search paths. The program's C ABI `main` trampoline builds
+Nia's `process::Init` and returns the user exit code through CRT teardown.
+
+Cross-compilation requires the corresponding target SDK; Nia does not supply a
+system libc or full Windows SDK. Runtime selection and `withLinkage` remain
+independent: provide platform resources explicitly as needed. Hosted final-link
+cache reuse is currently conservatively disabled until all transitive SDK/CRT
+inputs can be represented in its cache identity.
 
 ### Artifact Configuration
 
